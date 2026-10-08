@@ -126,6 +126,10 @@ METHOD(fetcher_manager_t, fetch, status_t,
 					good = fetcher->set_option(fetcher, opt,
 											   va_arg(args, u_int));
 					continue;
+				case FETCH_MAX_SIZE:
+					good = fetcher->set_option(fetcher, opt,
+											   va_arg(args, u_int));
+					continue;
 				case FETCH_END:
 					break;
 			}

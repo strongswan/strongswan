@@ -47,6 +47,11 @@ struct android_fetcher_t {
 	 * Redirects prohibited
 	 */
 	jboolean no_redirects;
+
+	/**
+	 * Maximum data size
+	 */
+	jlong max_size;
 };
 
 METHOD(fetcher_t, fetch, status_t,
@@ -67,7 +72,7 @@ METHOD(fetcher_t, fetch, status_t,
 	androidjni_attach_thread(&env);
 	/* can't use FindClass here as this is not called by the main thread */
 	method_id = (*env)->GetStaticMethodID(env, android_simple_fetcher_class,
-						"fetch", "(Ljava/lang/String;[BLjava/lang/String;Z)[B");
+						"fetch", "(Ljava/lang/String;[BLjava/lang/String;ZJ)[B");
 	if (!method_id)
 	{
 		goto failed;
@@ -95,7 +100,7 @@ METHOD(fetcher_t, fetch, status_t,
 	}
 	jdata = (*env)->CallStaticObjectMethod(env, android_simple_fetcher_class,
 										   method_id, juri, jdata, jct,
-										   this->no_redirects);
+										   this->no_redirects, this->max_size);
 	if (!jdata || androidjni_exception_occurred(env))
 	{
 		goto failed;
@@ -149,6 +154,11 @@ METHOD(fetcher_t, set_option, bool,
 		{
 			/* we can't enforce a specific number, but we can disable them */
 			this->no_redirects = va_arg(args, u_int) == 0;
+			break;
+		}
+		case FETCH_MAX_SIZE:
+		{
+			this->max_size = va_arg(args, u_int);
 			break;
 		}
 		default:

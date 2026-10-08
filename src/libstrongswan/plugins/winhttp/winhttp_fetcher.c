@@ -75,6 +75,11 @@ struct private_winhttp_fetcher_t {
 	DWORD redir;
 
 	/**
+	 * Maximum number of bytes to accept
+	 */
+	u_int max_size;
+
+	/**
 	 * User pointer to store HTTP status code to
 	 */
 	u_int *result;
@@ -144,6 +149,7 @@ static bool read_result(private_winhttp_fetcher_t *this, HINTERNET request,
 	char buf[1024];
 	uint32_t code;
 	DWORD codelen = sizeof(code);
+	size_t total = 0;
 
 	if (!WinHttpReceiveResponse(request, NULL))
 	{
@@ -185,11 +191,19 @@ static bool read_result(private_winhttp_fetcher_t *this, HINTERNET request,
 			/* end of response */
 			break;
 		}
+		if (this->max_size &&
+			(received > this->max_size || total > this->max_size - received))
+		{
+			DBG1(DBG_LIB, "HTTP response exceeds maximum size of %u",
+				 this->max_size);
+			return FALSE;
+		}
 		if (!this->cb(user, chunk_create(buf, received)))
 		{
 			DBG1(DBG_LIB, "processing response failed or canceled");
 			return FALSE;
 		}
+		total += received;
 	}
 	return TRUE;
 }
@@ -366,6 +380,9 @@ METHOD(fetcher_t, set_option, bool,
 			break;
 		case FETCH_MAX_REDIRECTS:
 			this->redir = va_arg(args, u_int);
+			break;
+		case FETCH_MAX_SIZE:
+			this->max_size = va_arg(args, u_int);
 			break;
 		case FETCH_SOURCEIP:
 			/* not supported, FALL */

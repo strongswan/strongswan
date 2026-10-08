@@ -308,6 +308,13 @@ METHOD(fetcher_t, set_option, bool,
 #endif
 			}
 			break;
+		case FETCH_MAX_SIZE:
+			/* accepted but not enforced because there is no API that allows
+			 * limiting the number of bytes fetched, LDAP_OPT_SIZELIMIT only
+			 * limits the number of returned entries */
+			DBG1(DBG_LIB, "unable to enforce size limit of %u bytes via LDAP, "
+				 "ignored", va_arg(args, u_int));
+			break;
 		default:
 			va_end(args);
 			return FALSE;

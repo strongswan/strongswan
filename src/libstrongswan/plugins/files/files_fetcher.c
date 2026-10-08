@@ -15,7 +15,9 @@
  */
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <errno.h>
+#include <unistd.h>
 
 #include <library.h>
 #include <utils/debug.h>
@@ -43,6 +45,11 @@ struct private_files_fetcher_t {
 	 * Whether to deny symlinks
 	 */
 	bool no_symlinks;
+
+	/**
+	 * Maximum size allowed
+	 */
+	u_int max_size;
 };
 
 METHOD(fetcher_t, fetch, status_t,
@@ -74,6 +81,25 @@ METHOD(fetcher_t, fetch, status_t,
 	{
 		DBG1(DBG_LIB, "  opening '%s' failed: %s", uri, strerror(errno));
 		return FAILED;
+	}
+	if (this->max_size)
+	{
+		struct stat sb;
+
+		if (fstat(fd, &sb) == -1)
+		{
+			DBG1(DBG_LIB, "  getting stats for '%s' failed: %s", uri,
+				 strerror(errno));
+			close(fd);
+			return FAILED;
+		}
+		if (sb.st_size > this->max_size)
+		{
+			DBG1(DBG_LIB, "  file '%s' exceeds maximum size of %u", uri,
+				 this->max_size);
+			close(fd);
+			return FAILED;
+		}
 	}
 	data = chunk_map_fd(fd, FALSE);
 	if (!data)
@@ -110,6 +136,9 @@ METHOD(fetcher_t, set_option, bool,
 			/* we don't enforce a specific limit, but we prevent following
 			 * symlinks if redirects are not allowed */
 			this->no_symlinks = va_arg(args, u_int) == 0;
+			break;
+		case FETCH_MAX_SIZE:
+			this->max_size = va_arg(args, u_int);
 			break;
 		default:
 			supported = FALSE;

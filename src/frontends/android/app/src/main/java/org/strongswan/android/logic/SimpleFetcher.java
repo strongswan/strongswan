@@ -45,7 +45,7 @@ public class SimpleFetcher
 	private static boolean mDisabled;
 
 	public static byte[] fetch(String uri, byte[] data, String contentType,
-							   boolean noRedirects)
+							   boolean noRedirects, long maxSize)
 	{
 		Future<byte[]> future;
 
@@ -76,7 +76,7 @@ public class SimpleFetcher
 						out.write(data);
 						out.close();
 					}
-					return streamToArray(conn.getInputStream());
+					return streamToArray(conn.getInputStream(), maxSize);
 				}
 				catch (SocketTimeoutException e)
 				{
@@ -143,7 +143,7 @@ public class SimpleFetcher
 		}
 	}
 
-	private static byte[] streamToArray(InputStream in) throws IOException
+	private static byte[] streamToArray(InputStream in, long maxSize) throws IOException
 	{
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
 		byte[] buf = new byte[1024];
@@ -153,6 +153,10 @@ public class SimpleFetcher
 		{
 			while ((len = in.read(buf)) != -1)
 			{
+				if (maxSize > 0 && (len > maxSize || out.size() > maxSize - len))
+				{
+					return null;
+				}
 				out.write(buf, 0, len);
 			}
 			return out.toByteArray();
