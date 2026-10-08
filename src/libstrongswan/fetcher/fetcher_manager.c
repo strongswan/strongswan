@@ -122,6 +122,10 @@ METHOD(fetcher_manager_t, fetch, status_t,
 						good = fetcher->set_option(fetcher, opt, host);
 					}
 					continue;
+				case FETCH_MAX_REDIRECTS:
+					good = fetcher->set_option(fetcher, opt,
+											   va_arg(args, u_int));
+					continue;
 				case FETCH_END:
 					break;
 			}

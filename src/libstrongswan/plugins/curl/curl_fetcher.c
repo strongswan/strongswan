@@ -229,6 +229,11 @@ METHOD(fetcher_t, set_option, bool,
 										 buf) == CURLE_OK;
 			break;
 		}
+		case FETCH_MAX_REDIRECTS:
+		{
+			this->redir = va_arg(args, u_int);
+			break;
+		}
 		default:
 			supported = FALSE;
 			break;
@@ -263,7 +268,7 @@ curl_fetcher_t *curl_fetcher_create()
 		.curl = curl_easy_init(),
 		.cb = fetcher_default_callback,
 		.redir = lib->settings->get_int(lib->settings, "%s.plugins.curl.redir",
-										-1, lib->ns),
+										10, lib->ns),
 	);
 
 	if (!this->curl)

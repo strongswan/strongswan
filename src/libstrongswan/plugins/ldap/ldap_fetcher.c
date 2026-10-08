@@ -25,6 +25,8 @@
 #include "ldap_fetcher.h"
 
 #define DEFAULT_TIMEOUT 10
+/* documented default for libldap */
+#define DEFAULT_HOPLIMIT 5
 
 typedef struct private_ldap_fetcher_t private_ldap_fetcher_t;
 
@@ -41,6 +43,11 @@ struct private_ldap_fetcher_t {
 	 * timeout to use for fetches
 	 */
 	u_int timeout;
+
+	/**
+	 * Maximum number of hops to follow when chasing referrals
+	 */
+	u_int max_hops;
 };
 
 /**
@@ -114,6 +121,27 @@ static bool set_ldap_option(LDAP *ldap, int option, const void *value,
 			 ldap_err2string(res));
 		return FALSE;
 	}
+	return TRUE;
+}
+
+/**
+ * Set options for how referrals are handled
+ */
+static bool set_referrals(private_ldap_fetcher_t *this, LDAP *ldap)
+{
+	if (!this->max_hops &&
+		!set_ldap_option(ldap, LDAP_OPT_REFERRALS, LDAP_OPT_OFF, "referrals"))
+	{
+		return FALSE;
+	}
+#ifdef LDAP_OPT_REFHOPLIMIT
+	if (this->max_hops && this->max_hops != DEFAULT_HOPLIMIT &&
+		!set_ldap_option(ldap, LDAP_OPT_REFHOPLIMIT, &this->max_hops,
+						 "hop limit"))
+	{
+		return FALSE;
+	}
+#endif
 	return TRUE;
 }
 
@@ -218,7 +246,8 @@ METHOD(fetcher_t, fetch, status_t,
 						 "protocol version") ||
 		!set_ldap_option(ldap, LDAP_OPT_NETWORK_TIMEOUT, &timeout,
 						 "network timeout") ||
-		!set_ldap_option(ldap, LDAP_OPT_TIMEOUT, &timeout, "timeout"))
+		!set_ldap_option(ldap, LDAP_OPT_TIMEOUT, &timeout, "timeout") ||
+		!set_referrals(this, ldap))
 	{
 		ldap_unbind_ext_s(ldap, NULL, NULL);
 		ldap_free_urldesc(lurl);
@@ -269,6 +298,16 @@ METHOD(fetcher_t, set_option, bool,
 		case FETCH_TIMEOUT:
 			this->timeout = va_arg(args, u_int);
 			break;
+		case FETCH_MAX_REDIRECTS:
+			this->max_hops = va_arg(args, u_int);
+			if (this->max_hops && this->max_hops != DEFAULT_HOPLIMIT)
+			{
+#ifndef LDAP_OPT_REFHOPLIMIT
+				DBG1(DBG_LIB, "unable to change max. LDAP hop limit to %u, "
+					 "using the default", this->max_hops);
+#endif
+			}
+			break;
 		default:
 			va_end(args);
 			return FALSE;
@@ -299,6 +338,7 @@ ldap_fetcher_t *ldap_fetcher_create()
 			},
 		},
 		.timeout = DEFAULT_TIMEOUT,
+		.max_hops = DEFAULT_HOPLIMIT,
 	);
 
 	return &this->public;

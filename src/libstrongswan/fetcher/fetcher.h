@@ -96,6 +96,12 @@ enum fetcher_option_t {
 	FETCH_SOURCEIP,
 
 	/**
+	 * Limit number of redirects for a fetch (implementation-specific defaults).
+	 * Additional argument is an u_int (0 to disable redirects).
+	 */
+	FETCH_MAX_REDIRECTS,
+
+	/**
 	 * end of fetching options
 	 */
 	FETCH_END,

@@ -44,7 +44,8 @@ public class SimpleFetcher
 	private static ArrayList<Future> mFutures = new ArrayList<>();
 	private static boolean mDisabled;
 
-	public static byte[] fetch(String uri, byte[] data, String contentType)
+	public static byte[] fetch(String uri, byte[] data, String contentType,
+							   boolean noRedirects)
 	{
 		Future<byte[]> future;
 
@@ -57,6 +58,7 @@ public class SimpleFetcher
 			future = mExecutor.submit(() -> {
 				URL url = new URL(uri);
 				HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+				conn.setInstanceFollowRedirects(!noRedirects);
 				conn.setConnectTimeout(10000);
 				conn.setReadTimeout(10000);
 				conn.setRequestProperty("Connection", "close");

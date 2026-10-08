@@ -1,6 +1,6 @@
-charon.plugins.curl.redir = -1
+charon.plugins.curl.redir = 10
 	Maximum number of redirects followed by the plugin, set to 0 to disable
-	following redirects, set to -1 for no limit.
+	following redirects.
 
 charon.plugins.curl.tls_backend =
 	The SSL/TLS backend to configure in curl if multiple are available.

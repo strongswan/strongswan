@@ -70,6 +70,11 @@ struct private_winhttp_fetcher_t {
 	u_long timeout;
 
 	/**
+	 * Maximum number of redirects to follow
+	 */
+	DWORD redir;
+
+	/**
 	 * User pointer to store HTTP status code to
 	 */
 	u_int *result;
@@ -81,13 +86,34 @@ struct private_winhttp_fetcher_t {
 static bool send_request(private_winhttp_fetcher_t *this, HINTERNET request)
 {
 	WCHAR headers[512] = L"";
+	DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
 	LPWSTR hdr;
 
 	/* Set timeout. By default, send/receive does not time out */
 	if (!WinHttpSetTimeouts(request, RESOLVE_TIMEOUT, CONNECT_TIMEOUT,
 							this->timeout, this->timeout))
 	{
-		DBG1(DBG_LIB, "opening HTTP request failed: %u", GetLastError());
+		DBG1(DBG_LIB, "setting timeout for HTTP request failed: %u",
+			 GetLastError());
+		return FALSE;
+	}
+	if (!this->redir)
+	{
+		redir = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+	}
+	if (!WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redir,
+						  sizeof(redir)))
+	{
+		DBG1(DBG_LIB, "setting redirect policy for HTTP request failed: %u",
+			 GetLastError());
+		return FALSE;
+	}
+	if (this->redir &&
+		!WinHttpSetOption(request, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,
+						  &this->redir, sizeof(this->redir)))
+	{
+		DBG1(DBG_LIB, "setting max. redirects for HTTP request failed: %u",
+			 GetLastError());
 		return FALSE;
 	}
 	while (this->headers->remove_first(this->headers, (void**)&hdr) == SUCCESS)
@@ -338,6 +364,9 @@ METHOD(fetcher_t, set_option, bool,
 		case FETCH_RESPONSE_CODE:
 			this->result = va_arg(args, u_int*);
 			break;
+		case FETCH_MAX_REDIRECTS:
+			this->redir = va_arg(args, u_int);
+			break;
 		case FETCH_SOURCEIP:
 			/* not supported, FALL */
 		default:
@@ -379,6 +408,8 @@ winhttp_fetcher_t *winhttp_fetcher_create()
 							WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
 							WINHTTP_NO_PROXY_NAME,
 							WINHTTP_NO_PROXY_BYPASS, 0),
+		/* documented default for WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS */
+		.redir = 10,
 	);
 
 	if (!this->session)
