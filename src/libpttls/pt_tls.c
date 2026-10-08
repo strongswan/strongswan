@@ -73,6 +73,10 @@ static bio_reader_t* read_tls(tls_socket_t *tls, size_t len)
 	char *buf;
 
 	buf = malloc(len);
+	if (!buf)
+	{
+		return NULL;
+	}
 	while (total < len)
 	{
 		got = tls->read(tls, buf + total, len - total, TRUE);
@@ -112,9 +116,10 @@ bio_reader_t* pt_tls_read(tls_socket_t *tls, uint32_t *vendor,
 	}
 	reader->destroy(reader);
 
-	if (len < PT_TLS_HEADER_LEN)
+	if (len < PT_TLS_HEADER_LEN ||
+		len - PT_TLS_HEADER_LEN > PT_TLS_MAX_MESSAGE_LEN)
 	{
-		DBG1(DBG_TNC, "received short PT-TLS header (%d bytes)", len);
+		DBG1(DBG_TNC, "received invalid PT-TLS message length (%u bytes)", len);
 		return NULL;
 	}
 
