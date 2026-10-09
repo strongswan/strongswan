@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2008-2009 Martin Willi
- * Copyright (C) 2008 Tobias Brunner
+ * Copyright (C) 2008-2026 Tobias Brunner
  *
  * Copyright (C) secunet Security Networks AG
  *
@@ -19,6 +19,13 @@
 #include <utils/debug.h>
 
 #include "auth_cfg_wrapper.h"
+
+/**
+ * Default values when fetching certificates via hash and URL
+ */
+#define DEFAULT_MAX_SIZE (20*1024)
+#define DEFAULT_REDIR 0
+#define DEFAULT_TIMEOUT 10
 
 typedef struct private_auth_cfg_wrapper_t private_auth_cfg_wrapper_t;
 
@@ -63,23 +70,51 @@ typedef struct {
 static bool fetch_cert(wrapper_enumerator_t *enumerator,
 					   auth_rule_t *rule, void **value)
 {
+	fetch_policy_t *policy;
+	certificate_t *cert;
+	chunk_t data = chunk_empty;
+	u_int max_size, redir, timeout;
 	char *url = (char*)*value;
+
 	if (!url)
 	{
 		/* fetching the certificate previously failed */
 		return FALSE;
 	}
 
-	chunk_t data;
-	certificate_t *cert;
+	policy = lib->fetcher->get_policy(lib->fetcher, TRUE,
+									  "%s.hash_and_url.allowed_urls");
+	if (!policy->allowed(policy, url))
+	{
+		DBG1(DBG_CFG, "  fetching certificate from '%s' not allowed by policy",
+			 url);
+		/* we set the item to NULL, so we can skip it */
+		enumerator->auth->replace(enumerator->auth, enumerator->inner,
+								  *rule, NULL);
+		policy->destroy(policy);
+		return FALSE;
+	}
+	policy->destroy(policy);
+
+	max_size = lib->settings->get_int(lib->settings, "%s.hash_and_url.max_size",
+									  DEFAULT_MAX_SIZE, lib->ns);
+	redir = lib->settings->get_int(lib->settings, "%s.hash_and_url.redir",
+								   DEFAULT_REDIR, lib->ns);
+	timeout = lib->settings->get_time(lib->settings, "%s.hash_and_url.timeout",
+									  DEFAULT_TIMEOUT, lib->ns);
 
 	DBG1(DBG_CFG, "  fetching certificate from '%s' ...", url);
-	if (lib->fetcher->fetch(lib->fetcher, url, &data, FETCH_END) != SUCCESS)
+	if (lib->fetcher->fetch(lib->fetcher, url, &data,
+							FETCH_MAX_SIZE, max_size,
+							FETCH_MAX_REDIRECTS, redir,
+							FETCH_TIMEOUT, timeout,
+							FETCH_END) != SUCCESS)
 	{
 		DBG1(DBG_CFG, "  fetching certificate failed");
 		/* we set the item to NULL, so we can skip it */
 		enumerator->auth->replace(enumerator->auth, enumerator->inner,
 								  *rule, NULL);
+		free(data.ptr);
 		return FALSE;
 	}
 

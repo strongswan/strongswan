@@ -172,7 +172,26 @@ charon.half_open_timeout = 30
 	Timeout in seconds for connecting IKE_SAs (also see IKE_SA_INIT DROPPING).
 
 charon.hash_and_url = no
-	Enable hash and URL support.
+	Enable hash and URL support. URLs are only accepted for fetching
+	certificates if allowed_urls contains at least one valid prefix.
+
+charon.hash_and_url.allowed_urls =
+	Comma-separated list of URL prefixes allowed for hash and URL (each must end
+	with a slash). No URLs are accepted unless this contains at least one valid
+	prefix.
+
+charon.hash_and_url.max_size = 20480
+	Maximum certificate size in bytes accepted for hash and URL (0 for no
+	limit).
+
+charon.hash_and_url.redir = 0
+	Maximum number of HTTP redirects followed for hash and URL (target URIs are
+	not re-checked against allowed_urls, so only allow redirects if the allowed
+	prefixes are fully trusted).
+
+charon.hash_and_url.timeout = 10s
+	Timeout enforced when fetching certificates via hash and URL (0 to wait
+	indefinitely).
 
 charon.host_resolver.max_threads = 3
 	Maximum number of concurrent resolver threads (they are terminated if
