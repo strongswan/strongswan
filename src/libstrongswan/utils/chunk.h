@@ -131,6 +131,21 @@ bool chunk_from_fd(int fd, chunk_t *chunk);
 chunk_t *chunk_map(char *path, bool wr);
 
 /**
+ * mmap() a file to a chunk using the given file descriptor.
+ *
+ * The returned chunk structure is allocated from heap, but it must be freed
+ * through chunk_unmap(). A user may alter the chunk ptr or len, but must pass
+ * the chunk pointer returned from chunk_map_fd() to chunk_unmap() after use.
+ *
+ * On error, errno is set appropriately.
+ *
+ * @param fd			open file descriptor (adopted, closed on chunk_unmap())
+ * @param wr			TRUE to sync write to disk
+ * @return				mapped chunk, NULL on error
+ */
+chunk_t *chunk_map_fd(int fd, bool wr);
+
+/**
  * munmap() a chunk previously mapped with chunk_map().
  *
  * When unmapping a writable map, the return value should be checked to

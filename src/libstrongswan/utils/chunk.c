@@ -336,21 +336,16 @@ typedef struct {
 } mmaped_chunk_t;
 
 /**
- * See header.
+ * Wrap given FD via mmap() as a chunk
  */
-chunk_t *chunk_map(char *path, bool wr)
+static chunk_t *chunk_map_impl(int fd, bool wr)
 {
 	mmaped_chunk_t *chunk;
 	struct stat sb;
-	int tmp, flags;
-
-	flags = wr ? O_RDWR : O_RDONLY;
-#ifdef WIN32
-	flags |= O_BINARY;
-#endif
+	int tmp;
 
 	INIT(chunk,
-		.fd = open(path, flags),
+		.fd = fd,
 		.wr = wr,
 	);
 
@@ -395,6 +390,28 @@ chunk_t *chunk_map(char *path, bool wr)
 	chunk->len = chunk->public.len;
 #endif /* !HAVE_MMAP */
 	return &chunk->public;
+}
+
+/*
+ * Described in header
+ */
+chunk_t *chunk_map(char *path, bool wr)
+{
+	int flags;
+
+	flags = wr ? O_RDWR : O_RDONLY;
+#ifdef WIN32
+	flags |= O_BINARY;
+#endif
+	return chunk_map_impl(open(path, flags), wr);
+}
+
+/*
+ * Described in header
+ */
+chunk_t *chunk_map_fd(int fd, bool wr)
+{
+	return chunk_map_impl(fd, wr);
 }
 
 /**

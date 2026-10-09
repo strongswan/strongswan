@@ -1038,11 +1038,58 @@ START_TEST(test_chunk_map)
 }
 END_TEST
 
+START_TEST(test_chunk_map_fd)
+{
+	chunk_t *map, contents = chunk_from_chars(0x01,0x02,0x03,0x04,0x05);
+#ifdef WIN32
+	char *path = "C:\\Windows\\Temp\\strongswan-chunk-map-fd-test";
+#else
+	char *path = "/tmp/strongswan-chunk-map-fd-test";
+#endif
+	int fd, flags = 0;
+#ifdef WIN32
+	flags |= O_BINARY;
+#endif
+
+	ck_assert(chunk_write(contents, path, 022, TRUE));
+
+	/* read */
+	fd = open(path, flags | O_RDONLY);
+	ck_assert(fd != -1);
+	map = chunk_map_fd(fd, FALSE);
+	ck_assert(map != NULL);
+	ck_assert_msg(chunk_equals(*map, contents), "%B", map);
+	/* altering mapped chunk should not hurt */
+	*map = chunk_empty;
+	ck_assert(chunk_unmap(map));
+
+	/* write */
+	fd = open(path, flags | O_RDWR);
+	ck_assert(fd != -1);
+	map = chunk_map_fd(fd, TRUE);
+	ck_assert(map != NULL);
+	ck_assert_msg(chunk_equals(*map, contents), "%B", map);
+	map->ptr[0] = 0x06;
+	ck_assert(chunk_unmap(map));
+
+	/* verify write */
+	contents.ptr[0] = 0x06;
+	fd = open(path, flags | O_RDONLY);
+	ck_assert(fd != -1);
+	map = chunk_map_fd(fd, FALSE);
+	ck_assert(map != NULL);
+	ck_assert_msg(chunk_equals(*map, contents), "%B", map);
+	ck_assert(chunk_unmap(map));
+
+	unlink(path);
+}
+END_TEST
+
 START_TEST(test_chunk_map_clear)
 {
 	chunk_t *map, contents = chunk_from_chars(0x01,0x02,0x03,0x04,0x05);
 #ifdef WIN32
-	char *path = "C:\\Windows\\Temp\\strongswan-chunk-map-test";
+	char *path = "C:\\Windows\\Temp\\strongswan-chunk-map-clear-test";
 #else
 	char *path = "/tmp/strongswan-chunk-map-clear-test";
 #endif
@@ -1283,6 +1330,7 @@ Suite *chunk_suite_create()
 
 	tc = tcase_create("chunk_map");
 	tcase_add_test(tc, test_chunk_map);
+	tcase_add_test(tc, test_chunk_map_fd);
 	tcase_add_test(tc, test_chunk_map_clear);
 	suite_add_tcase(s, tc);
 
