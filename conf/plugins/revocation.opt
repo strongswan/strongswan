@@ -1,8 +1,46 @@
+charon.plugins.revocation.allowed_urls =
+	Optional comma-separated list of URL prefixes allowed when fetching
+	OCSP/CRL (each must end with a slash). If not configured, all URLs are
+	allowed.
+
 charon.plugins.revocation.enable_ocsp = yes
 	Whether OCSP validation should be enabled.
 
 charon.plugins.revocation.enable_crl = yes
 	Whether CRL validation should be enabled.
 
+charon.plugins.revocation.max_size = 0
+	Optional maximum size in bytes when fetching OCSP/CRL (can't be enforced
+	for LDAP), use 0 for no limit.
+
 charon.plugins.revocation.timeout = 10s
-	Timeout used when fetching OCSP/CRL.
+	Timeout used when fetching OCSP/CRL (0 to wait indefinitely).
+
+charon.plugins.revocation.redir = 5
+	Maximum number of redirects to follow when fetching OCSP/CRLs (0 to disable
+	following redirects).  Target URIs are not re-checked against allowed_urls,
+	so consider disabling redirects when configuring allowed_urls.
+
+charon.plugins.revocation.crl.allowed_urls =
+	CRL-specific URL allow list (defaults to the global value).
+
+charon.plugins.revocation.crl.max_size =
+	CRL-specific maximum size in bytes (defaults to the global value).
+
+charon.plugins.revocation.crl.timeout =
+	CRL-specific timeout (defaults to the global value).
+
+charon.plugins.revocation.crl.redir =
+	CRL-specific number of redirects (defaults to the global value).
+
+charon.plugins.revocation.ocsp.allowed_urls =
+	OCSP-specific URL allow list (defaults to the global value).
+
+charon.plugins.revocation.ocsp.max_size =
+	OCSP-specific maximum size in bytes (defaults to the global value).
+
+charon.plugins.revocation.ocsp.timeout =
+	OCSP-specific timeout (defaults to the global value).
+
+charon.plugins.revocation.ocsp.redir =
+	OCSP-specific number of redirects (defaults to the global value).

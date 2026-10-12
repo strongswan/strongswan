@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2015-2018 Tobias Brunner
+ * Copyright (C) 2015-2026 Tobias Brunner
  * Copyright (C) 2010 Martin Willi
  * Copyright (C) 2009-2022 Andreas Steffen
  *
@@ -30,11 +30,6 @@
 
 #include "revocation_fetcher.h"
 
-/**
- * Default timeout in seconds when fetching OCSP/CRL.
- */
-#define DEFAULT_TIMEOUT 10
-
 typedef struct private_revocation_validator_t private_revocation_validator_t;
 
 /**
@@ -61,11 +56,6 @@ struct private_revocation_validator_t {
 	 * Enable CRL validation
 	 */
 	bool enable_crl;
-
-	/**
-	 * Timeout in seconds when fetching
-	 */
-	u_int timeout;
 
 	/**
 	 * Lock to access flags
@@ -261,8 +251,7 @@ static certificate_t *get_better_ocsp(certificate_t *cand, certificate_t *best,
  */
 static cert_validation_t check_ocsp(private_revocation_validator_t *this,
 									x509_t *subject, x509_t *issuer,
-									auth_cfg_t *auth, u_int timeout,
-									certificate_t **response)
+									auth_cfg_t *auth, certificate_t **response)
 {
 	enumerator_t *enumerator;
 	cert_validation_t valid = VALIDATION_SKIPPED;
@@ -303,7 +292,7 @@ static cert_validation_t check_ocsp(private_revocation_validator_t *this,
 		{
 			current = this->fetcher->fetch_ocsp(this->fetcher, uri,
 												&subject->interface,
-												&issuer->interface, timeout);
+												&issuer->interface);
 			if (current)
 			{
 				best = get_better_ocsp(current, best, subject, issuer,
@@ -327,7 +316,7 @@ static cert_validation_t check_ocsp(private_revocation_validator_t *this,
 		{
 			current = this->fetcher->fetch_ocsp(this->fetcher, uri,
 												&subject->interface,
-												&issuer->interface, timeout);
+												&issuer->interface);
 			if (current)
 			{
 				best = get_better_ocsp(current, best, subject, issuer,
@@ -526,7 +515,7 @@ static certificate_t *get_better_crl(certificate_t *cand, certificate_t *best,
 static void find_crl(private_revocation_validator_t *this, x509_t *subject,
 					 identification_t *issuer, crl_t *base,
 					 cert_validation_t *valid, certificate_t **best,
-					 bool *uri_found, u_int timeout)
+					 bool *uri_found)
 {
 	enumerator_t *enumerator;
 	certificate_t *current;
@@ -555,7 +544,7 @@ static void find_crl(private_revocation_validator_t *this, x509_t *subject,
 		while (enumerator->enumerate(enumerator, &uri))
 		{
 			*uri_found = TRUE;
-			current = this->fetcher->fetch_crl(this->fetcher, uri, timeout);
+			current = this->fetcher->fetch_crl(this->fetcher, uri);
 			if (current)
 			{
 				if (!current->has_issuer(current, issuer))
@@ -607,8 +596,7 @@ static bool check_issuer(certificate_t *crl, x509_t *issuer, x509_cdp_t *cdp)
  */
 static cert_validation_t check_delta_crl(private_revocation_validator_t *this,
 									x509_t *subject, x509_t *issuer,
-									crl_t *base, cert_validation_t base_valid,
-									u_int timeout)
+									crl_t *base, cert_validation_t base_valid)
 {
 	cert_validation_t valid = VALIDATION_SKIPPED;
 	certificate_t *best = NULL, *current;
@@ -624,7 +612,7 @@ static cert_validation_t check_delta_crl(private_revocation_validator_t *this,
 	if (chunk.len)
 	{
 		id = identification_create_from_encoding(ID_KEY_ID, chunk);
-		find_crl(this, subject, id, base, &valid, &best, &uri, timeout);
+		find_crl(this, subject, id, base, &valid, &best, &uri);
 		id->destroy(id);
 	}
 
@@ -635,8 +623,7 @@ static cert_validation_t check_delta_crl(private_revocation_validator_t *this,
 	{
 		if (cdp->issuer)
 		{
-			find_crl(this, subject, cdp->issuer, base, &valid, &best, &uri,
-					 timeout);
+			find_crl(this, subject, cdp->issuer, base, &valid, &best, &uri);
 		}
 	}
 	enumerator->destroy(enumerator);
@@ -646,7 +633,7 @@ static cert_validation_t check_delta_crl(private_revocation_validator_t *this,
 	while (valid != VALIDATION_GOOD && valid != VALIDATION_REVOKED &&
 		   enumerator->enumerate(enumerator, &cdp))
 	{
-		current = this->fetcher->fetch_crl(this->fetcher, cdp->uri, timeout);
+		current = this->fetcher->fetch_crl(this->fetcher, cdp->uri);
 		if (current)
 		{
 			if (!check_issuer(current, issuer, cdp))
@@ -680,7 +667,7 @@ static cert_validation_t check_delta_crl(private_revocation_validator_t *this,
  */
 static cert_validation_t check_crl(private_revocation_validator_t *this,
 								   x509_t *subject, x509_t *issuer,
-								   auth_cfg_t *auth, u_int timeout)
+								   auth_cfg_t *auth)
 {
 	cert_validation_t valid = VALIDATION_SKIPPED;
 	certificate_t *best = NULL, *cissuer DBG_UNUSED = (certificate_t*)issuer;
@@ -696,7 +683,7 @@ static cert_validation_t check_crl(private_revocation_validator_t *this,
 	if (chunk.len)
 	{
 		id = identification_create_from_encoding(ID_KEY_ID, chunk);
-		find_crl(this, subject, id, NULL, &valid, &best, &uri_found, timeout);
+		find_crl(this, subject, id, NULL, &valid, &best, &uri_found);
 		id->destroy(id);
 	}
 
@@ -708,7 +695,7 @@ static cert_validation_t check_crl(private_revocation_validator_t *this,
 		if (cdp->issuer)
 		{
 			find_crl(this, subject, cdp->issuer, NULL, &valid, &best,
-					 &uri_found, timeout);
+					 &uri_found);
 		}
 	}
 	enumerator->destroy(enumerator);
@@ -720,8 +707,7 @@ static cert_validation_t check_crl(private_revocation_validator_t *this,
 		while (enumerator->enumerate(enumerator, &cdp))
 		{
 			uri_found = TRUE;
-			current = this->fetcher->fetch_crl(this->fetcher, cdp->uri,
-											   timeout);
+			current = this->fetcher->fetch_crl(this->fetcher, cdp->uri);
 			if (current)
 			{
 				if (!check_issuer(current, issuer, cdp))
@@ -747,8 +733,7 @@ static cert_validation_t check_crl(private_revocation_validator_t *this,
 	/* look for delta CRLs */
 	if (best && (valid == VALIDATION_GOOD || valid == VALIDATION_STALE))
 	{
-		valid = check_delta_crl(this, subject, issuer, (crl_t*)best, valid,
-								timeout);
+		valid = check_delta_crl(this, subject, issuer, (crl_t*)best, valid);
 	}
 
 	/* an uri was found, but no result. switch validation state to failed */
@@ -775,12 +760,10 @@ METHOD(cert_validator_t, validate_online, bool,
 	certificate_t *issuer, u_int pathlen, bool anchor, auth_cfg_t *auth)
 {
 	bool enable_ocsp, enable_crl;
-	u_int timeout;
 
 	this->lock->lock(this->lock);
 	enable_ocsp = this->enable_ocsp;
 	enable_crl = this->enable_crl;
-	timeout = this->timeout;
 	this->lock->unlock(this->lock);
 
 	if ((enable_ocsp || enable_crl) &&
@@ -793,7 +776,7 @@ METHOD(cert_validator_t, validate_online, bool,
 		if (enable_ocsp)
 		{
 			switch (check_ocsp(this, (x509_t*)subject, (x509_t*)issuer,
-							   auth, timeout, NULL))
+							   auth, NULL))
 			{
 				case VALIDATION_GOOD:
 					DBG1(DBG_CFG, "certificate status is good");
@@ -822,8 +805,7 @@ METHOD(cert_validator_t, validate_online, bool,
 
 		if (enable_crl)
 		{
-			switch (check_crl(this, (x509_t*)subject, (x509_t*)issuer, auth,
-							  timeout))
+			switch (check_crl(this, (x509_t*)subject, (x509_t*)issuer, auth))
 			{
 				case VALIDATION_GOOD:
 					DBG1(DBG_CFG, "certificate status is good");
@@ -862,11 +844,9 @@ METHOD (cert_validator_t, ocsp, certificate_t *,
 	certificate_t *response = NULL;
 	auth_cfg_t *auth;
 	bool enable_ocsp;
-	u_int timeout;
 
 	this->lock->lock(this->lock);
 	enable_ocsp = this->enable_ocsp;
-	timeout = this->timeout;
 	this->lock->unlock(this->lock);
 
 	if (enable_ocsp &&
@@ -878,7 +858,7 @@ METHOD (cert_validator_t, ocsp, certificate_t *,
 
 		auth = auth_cfg_create();
 		switch (check_ocsp(this, (x509_t*)subject, (x509_t*)issuer,
-						   auth, timeout, &response))
+						   auth, &response))
 		{
 			case VALIDATION_GOOD:
 			case VALIDATION_ON_HOLD:
@@ -900,21 +880,18 @@ METHOD(revocation_validator_t, reload, void,
 	private_revocation_validator_t *this)
 {
 	bool enable_ocsp, enable_crl;
-	u_int timeout;
 
 	enable_ocsp = lib->settings->get_bool(lib->settings,
 						"%s.plugins.revocation.enable_ocsp", TRUE, lib->ns);
 	enable_crl = lib->settings->get_bool(lib->settings,
 						"%s.plugins.revocation.enable_crl", TRUE, lib->ns);
-	timeout = lib->settings->get_time(lib->settings,
-						"%s.plugins.revocation.timeout", DEFAULT_TIMEOUT,
-						lib->ns);
 
 	this->lock->lock(this->lock);
 	this->enable_ocsp = enable_ocsp;
 	this->enable_crl = enable_crl;
-	this->timeout = timeout;
 	this->lock->unlock(this->lock);
+
+	this->fetcher->reload_limits(this->fetcher);
 
 	if (!enable_ocsp)
 	{

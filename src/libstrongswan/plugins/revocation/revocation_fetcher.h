@@ -1,4 +1,5 @@
 /*
+ * Copyright (C) 2026 Tobias Brunner
  * Copyright (C) 2025 Martin Willi
  *
  * Copyright (C) secunet Security Networks AG
@@ -36,25 +37,26 @@ struct revocation_fetcher_t {
 	 *
 	 * @param this		revocation fetcher
 	 * @param url		URL to retrieve the CRL from
-	 * @param timeout	timeout in seconds for the fetch operation
 	 * @return			fetched CRL or NULL on error
 	 */
-	certificate_t *(*fetch_crl)(revocation_fetcher_t *this, char *url,
-								u_int timeout);
+	certificate_t *(*fetch_crl)(revocation_fetcher_t *this, char *url);
 
 	/**
 	 * Fetch an OCSP response from given URL.
 	 *
 	 * @param this		revocation fetcher
 	 * @param url		URL to retrieve the OCSP response from
-	 * @param subject	subject to request OSCP status for
+	 * @param subject	subject to request OCSP status for
 	 * @param issuer	issuer of the subject
-	 * @param timeout	timeout in seconds for the fetch operation
 	 * @return			fetched OCSP response or NULL on error
 	 */
 	certificate_t *(*fetch_ocsp)(revocation_fetcher_t *this, char *url,
-								 certificate_t *subject, certificate_t *issuer,
-								 u_int timeout);
+								 certificate_t *subject, certificate_t *issuer);
+
+	/**
+	 * Reload fetch limits.
+	 */
+	void (*reload_limits)(revocation_fetcher_t *this);
 
 	/**
 	 * Destroy a revocation_fetcher_t.

@@ -1,6 +1,6 @@
 /*
  * Copyright (C) 2025 Martin Willi
- * Copyright (C) 2015-2018 Tobias Brunner
+ * Copyright (C) 2015-2026 Tobias Brunner
  * Copyright (C) 2009-2022 Andreas Steffen
  *
  * Copyright (C) secunet Security Networks AG
@@ -26,10 +26,31 @@
 #include <credentials/certificates/ocsp_request.h>
 #include <credentials/certificates/ocsp_response.h>
 
+/* Default maximum size in bytes when fetching OCSP/CRL */
+#define DEFAULT_MAX_SIZE 0
+/* Default number of redirects to follow when fetching OCSP/CRL */
+#define DEFAULT_REDIR 5
+/* Default timeout in seconds when fetching OCSP/CRL */
+#define DEFAULT_TIMEOUT 10
+
 /* number of fetch timeouts to degrade a CRL fetch after a failure */
 #define CRL_DEGRADATION_TIMES 3
 
 typedef struct private_revocation_fetcher_t private_revocation_fetcher_t;
+
+/**
+ * Limits enforced when fetching CRL/OCSP.
+ */
+typedef struct {
+	/** Current fetch policy */
+	fetch_policy_t *policy;
+	/** Maximum fetch size in bytes */
+	u_int max_size;
+	/** Maximum number of redirects */
+	u_int redir;
+	/** Timeout in seconds */
+	u_int timeout;
+} fetch_limits_t;
 
 /**
  * Private data of an revocation_fetcher_t object.
@@ -50,6 +71,11 @@ struct private_revocation_fetcher_t {
 	 * Active/completed/failed CRL fetches, crl_fetch_t.
 	 */
 	hashtable_t *crls;
+
+	/**
+	 * Fetch limits (with specific fetch policies)
+	 */
+	fetch_limits_t crl_limits, ocsp_limits;
 };
 
 typedef struct crl_fetch_t crl_fetch_t;
@@ -89,14 +115,16 @@ struct crl_fetch_t {
  * Perform the actual CRL fetch from the given URL.
  */
 static certificate_t *do_crl_fetch(private_revocation_fetcher_t *this,
-								   char *url, u_int timeout)
+								   char *url, fetch_limits_t *limits)
 {
 	certificate_t *crl;
 	chunk_t chunk = chunk_empty;
 
 	DBG1(DBG_CFG, "  fetching crl from '%s' ...", url);
 	if (lib->fetcher->fetch(lib->fetcher, url, &chunk,
-							FETCH_TIMEOUT, timeout,
+							FETCH_MAX_SIZE, limits->max_size,
+							FETCH_MAX_REDIRECTS, limits->redir,
+							FETCH_TIMEOUT, limits->timeout,
 							FETCH_END) != SUCCESS)
 	{
 		DBG1(DBG_CFG, "crl fetching failed");
@@ -118,13 +146,14 @@ static certificate_t *do_crl_fetch(private_revocation_fetcher_t *this,
  * Start a new CRL fetch and signal completion to waiting threads.
  */
 static certificate_t *start_crl_fetch(private_revocation_fetcher_t *this,
-									  crl_fetch_t *fetch, u_int timeout)
+									  crl_fetch_t *fetch)
 {
 	certificate_t *crl;
+	fetch_limits_t limits = this->crl_limits;
 
 	fetch->fetchers++;
 	this->mutex->unlock(this->mutex);
-	crl = do_crl_fetch(this, fetch->url, timeout);
+	crl = do_crl_fetch(this, fetch->url, &limits);
 	this->mutex->lock(this->mutex);
 	fetch->crl = crl;
 	if (crl)
@@ -133,7 +162,8 @@ static certificate_t *start_crl_fetch(private_revocation_fetcher_t *this,
 	}
 	else
 	{
-		fetch->failing = time_monotonic(NULL) + timeout * CRL_DEGRADATION_TIMES;
+		fetch->failing = time_monotonic(NULL) +
+										limits.timeout * CRL_DEGRADATION_TIMES;
 	}
 	while (fetch->fetchers > 1)
 	{
@@ -177,12 +207,19 @@ static certificate_t *wait_for_crl(private_revocation_fetcher_t *this,
 }
 
 METHOD(revocation_fetcher_t, fetch_crl, certificate_t*,
-	private_revocation_fetcher_t *this, char *url, u_int timeout)
+	private_revocation_fetcher_t *this, char *url)
 {
 	certificate_t *crl;
 	crl_fetch_t *fetch;
 
 	this->mutex->lock(this->mutex);
+	if (this->crl_limits.policy &&
+		!this->crl_limits.policy->allowed(this->crl_limits.policy, url))
+	{
+		this->mutex->unlock(this->mutex);
+		DBG1(DBG_CFG, "  crl fetch from '%s' not allowed by policy", url);
+		return NULL;
+	}
 	fetch = this->crls->get(this->crls, url);
 	if (!fetch)
 	{
@@ -198,7 +235,7 @@ METHOD(revocation_fetcher_t, fetch_crl, certificate_t*,
 	}
 	else
 	{
-		crl = start_crl_fetch(this, fetch, timeout);
+		crl = start_crl_fetch(this, fetch);
 	}
 	this->mutex->unlock(this->mutex);
 	return crl;
@@ -206,12 +243,24 @@ METHOD(revocation_fetcher_t, fetch_crl, certificate_t*,
 
 METHOD(revocation_fetcher_t, fetch_ocsp, certificate_t*,
 	private_revocation_fetcher_t *this, char *url,
-    certificate_t *subject, certificate_t *issuer, u_int timeout)
+    certificate_t *subject, certificate_t *issuer)
 {
 	certificate_t *request, *response;
 	ocsp_request_t *ocsp_request;
 	ocsp_response_t *ocsp_response;
+	fetch_limits_t limits;
 	chunk_t send, receive = chunk_empty;
+
+	this->mutex->lock(this->mutex);
+	if (this->ocsp_limits.policy &&
+		!this->ocsp_limits.policy->allowed(this->ocsp_limits.policy, url))
+	{
+		this->mutex->unlock(this->mutex);
+		DBG1(DBG_CFG, "  ocsp request to '%s' not allowed by policy", url);
+		return NULL;
+	}
+	limits = this->ocsp_limits;
+	this->mutex->unlock(this->mutex);
 
 	/* TODO: requestor name, signature */
 	request = lib->creds->create(lib->creds,
@@ -235,7 +284,9 @@ METHOD(revocation_fetcher_t, fetch_ocsp, certificate_t*,
 	if (lib->fetcher->fetch(lib->fetcher, url, &receive,
 							FETCH_REQUEST_DATA, send,
 							FETCH_REQUEST_TYPE, "application/ocsp-request",
-							FETCH_TIMEOUT, timeout,
+							FETCH_MAX_SIZE, limits.max_size,
+							FETCH_MAX_REDIRECTS, limits.redir,
+							FETCH_TIMEOUT, limits.timeout,
 							FETCH_END) != SUCCESS)
 	{
 		DBG1(DBG_CFG, "ocsp request to %s failed", url);
@@ -277,6 +328,65 @@ METHOD(revocation_fetcher_t, fetch_ocsp, certificate_t*,
 	return response;
 }
 
+/**
+ * Load the settings under the given section with a fallback to the global
+ * settings and assign them to the struct.
+ */
+static void load_limits(const char *section, char *global_prefixes,
+						fetch_limits_t *global, fetch_limits_t *limits)
+{
+	char *prefixes;
+
+	prefixes = lib->settings->get_str(lib->settings,
+							"%s.plugins.revocation.%s.allowed_urls",
+							global_prefixes, lib->ns, section);
+
+	*limits = (fetch_limits_t){
+		.policy = lib->fetcher->create_policy(lib->fetcher, prefixes, FALSE),
+		.max_size = lib->settings->get_int(lib->settings,
+							"%s.plugins.revocation.%s.max_size",
+							global->max_size, lib->ns, section),
+		.redir = lib->settings->get_int(lib->settings,
+							"%s.plugins.revocation.%s.redir", global->redir,
+							lib->ns, section),
+		.timeout = lib->settings->get_time(lib->settings,
+							"%s.plugins.revocation.%s.timeout", global->timeout,
+							lib->ns, section),
+	};
+}
+
+METHOD(revocation_fetcher_t, reload_limits, void,
+	private_revocation_fetcher_t *this)
+{
+	fetch_limits_t global, crl, ocsp;
+	char *prefixes;
+
+	prefixes = lib->settings->get_str(lib->settings,
+							"%s.plugins.revocation.allowed_urls", "", lib->ns);
+
+	global = (fetch_limits_t){
+		.max_size = lib->settings->get_int(lib->settings,
+							"%s.plugins.revocation.max_size", DEFAULT_MAX_SIZE,
+							lib->ns),
+		.redir = lib->settings->get_int(lib->settings,
+							"%s.plugins.revocation.redir", DEFAULT_REDIR,
+							lib->ns),
+		.timeout = lib->settings->get_time(lib->settings,
+							"%s.plugins.revocation.timeout", DEFAULT_TIMEOUT,
+							lib->ns),
+	};
+
+	load_limits("crl", prefixes, &global, &crl);
+	load_limits("ocsp", prefixes, &global, &ocsp);
+
+	this->mutex->lock(this->mutex);
+	DESTROY_IF(this->crl_limits.policy);
+	this->crl_limits = crl;
+	DESTROY_IF(this->ocsp_limits.policy);
+	this->ocsp_limits = ocsp;
+	this->mutex->unlock(this->mutex);
+}
+
 CALLBACK(crl_fetch_destroy, void, crl_fetch_t *fetch, const void *key)
 {
 	fetch->condvar->destroy(fetch->condvar);
@@ -289,6 +399,8 @@ METHOD(revocation_fetcher_t, destroy, void,
 {
 	this->crls->destroy_function(this->crls, crl_fetch_destroy);
 	this->mutex->destroy(this->mutex);
+	DESTROY_IF(this->crl_limits.policy);
+	DESTROY_IF(this->ocsp_limits.policy);
 	free(this);
 }
 
@@ -303,6 +415,7 @@ revocation_fetcher_t *revocation_fetcher_create()
 		.public = {
 			.fetch_crl = _fetch_crl,
 			.fetch_ocsp = _fetch_ocsp,
+			.reload_limits = _reload_limits,
 			.destroy = _destroy,
 		},
 		.mutex = mutex_create(MUTEX_TYPE_DEFAULT),
