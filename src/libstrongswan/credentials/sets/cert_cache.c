@@ -109,24 +109,119 @@ static void replace_relation(relation_t *rel, certificate_t *subject,
 }
 
 /**
+ * Handle a CRL relation by checking whether the CRLs are by the same issuer
+ * and of the same type and only replacing the current relation if the subject
+ * is newer.
+ *
+ * The lock must be held.
+ *
+ * Returns TRUE if subject was handled.
+ */
+static bool handle_crl_relation(relation_t *rel, certificate_t *subject,
+								certificate_t *issuer,
+								signature_params_t *scheme)
+{
+	crl_t *crl = (crl_t*)subject, *cached_crl;
+
+	if (rel->issuer->equals(rel->issuer, issuer))
+	{
+		cached_crl = (crl_t*)rel->subject;
+
+		if (cached_crl->is_delta_crl(cached_crl, NULL) ==
+				   crl->is_delta_crl(crl, NULL))
+		{
+			/* replace newer CRLs of the same type, don't attempt
+			 * to cache an older version */
+			if (crl_is_newer(crl, cached_crl))
+			{
+				replace_relation(rel, subject, issuer, scheme);
+			}
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/**
+ * Check whether two OCSP responses (by the same issuer) contain status
+ * information about a common certificate.
+ */
+static bool ocsp_responses_overlap(ocsp_response_t *a, ocsp_response_t *b)
+{
+	enumerator_t *ea, *eb;
+	chunk_t serial_a, serial_b;
+	bool found = FALSE;
+
+	ea = a->create_response_enumerator(a);
+	while (ea->enumerate(ea, &serial_a, NULL, NULL, NULL))
+	{
+		eb = b->create_response_enumerator(b);
+		while (eb->enumerate(eb, &serial_b, NULL, NULL, NULL))
+		{
+			if (chunk_equals(serial_a, serial_b))
+			{
+				found = TRUE;
+				break;
+			}
+		}
+		eb->destroy(eb);
+		if (found)
+		{
+			break;
+		}
+	}
+	ea->destroy(ea);
+	return found;
+}
+
+/**
+ * Handle an OCSP relation by checking whether the OCSP responses are by the
+ * same issuer and cover the same serial and only replacing the relation if
+ * the subject is newer.
+ *
+ * The lock must be held.
+ *
+ * Returns TRUE if subject was handled.
+ */
+static bool handle_ocsp_relation(relation_t *rel, certificate_t *subject,
+								 certificate_t *issuer,
+								 signature_params_t *scheme)
+{
+	ocsp_response_t *response = (ocsp_response_t*)subject;
+
+	if (rel->issuer->equals(rel->issuer, issuer) &&
+		ocsp_responses_overlap(response,
+							   (ocsp_response_t*)rel->subject))
+	{
+		/* replace newer OCSP responses covering the same
+		 * certificate (assuming single-serial responses), don't
+		 * attempt to cache an older version */
+		if (certificate_is_newer(subject, rel->subject))
+		{
+			replace_relation(rel, subject, issuer, scheme);
+		}
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/**
  * Cache relation in a free slot/replace an other
  */
 static void cache(private_cert_cache_t *this,
 				  certificate_t *subject, certificate_t *issuer,
 				  signature_params_t *scheme)
 {
+	certificate_type_t type;
 	relation_t *rel;
 	int i, offset, try;
 	u_int total_hits = 0;
 
+	type = subject->get_type(subject);
+
 	/* cache a CRL by replacing a previous CRL cache entry if present */
-	if (subject->get_type(subject) == CERT_X509_CRL)
+	if (type == CERT_X509_CRL)
 	{
-		crl_t *crl, *cached_crl;
-
-		/* cache a delta CRL ? */
-		crl = (crl_t*)subject;
-
 		for (i = 0; i < CACHE_SIZE; i++)
 		{
 			rel = &this->relations[i];
@@ -137,67 +232,33 @@ static void cache(private_cert_cache_t *this,
 				/* double-check having lock */
 				if (rel->subject &&
 					rel->subject->get_type(rel->subject) == CERT_X509_CRL &&
-					rel->issuer->equals(rel->issuer, issuer))
+					handle_crl_relation(rel, subject, issuer, scheme))
 				{
-					cached_crl = (crl_t*)rel->subject;
-
-					if (cached_crl->is_delta_crl(cached_crl, NULL) ==
-							   crl->is_delta_crl(crl, NULL) &&
-						crl_is_newer(crl, cached_crl))
-					{
-						replace_relation(rel, subject, issuer, scheme);
-						return rel->lock->unlock(rel->lock);
-					}
+					return rel->lock->unlock(rel->lock);
 				}
 				rel->lock->unlock(rel->lock);
 			}
 		}
 	}
-	else if (subject->get_type(subject) == CERT_X509_OCSP_RESPONSE)
+	else if (type == CERT_X509_OCSP_RESPONSE)
 	{
-		ocsp_response_t *response, *cached_response;
-		enumerator_t *e, *e1;
-		chunk_t serial, serial_cached;
-
-		response = (ocsp_response_t*)subject;
-
-		/* we only check OCSP responses containing one single response */
-		e = response->create_response_enumerator(response);
-		if (e->enumerate(e, &serial, NULL, NULL, NULL) &&
-		   !e->enumerate(e, NULL, NULL, NULL, NULL))
+		for (i = 0; i < CACHE_SIZE; i++)
 		{
-			for (i = 0; i < CACHE_SIZE; i++)
+			rel = &this->relations[i];
+
+			if (rel->type == CERT_X509_OCSP_RESPONSE &&
+				rel->lock->try_write_lock(rel->lock))
 			{
-				rel = &this->relations[i];
-
-				if (rel->type == CERT_X509_OCSP_RESPONSE &&
-					rel->lock->try_write_lock(rel->lock))
+				/* double-check having lock */
+				if (rel->subject &&
+					rel->subject->get_type(rel->subject) == CERT_X509_OCSP_RESPONSE &&
+					handle_ocsp_relation(rel, subject, issuer, scheme))
 				{
-					/* double-check having lock */
-					if (rel->subject &&
-						rel->subject->get_type(rel->subject) == CERT_X509_OCSP_RESPONSE &&
-						rel->issuer->equals(rel->issuer, issuer) &&
-						certificate_is_newer(subject, rel->subject))
-					{
-						cached_response = (ocsp_response_t*)rel->subject;
-
-						e1 = cached_response->create_response_enumerator(cached_response);
-						if (e1->enumerate(e1, &serial_cached, NULL, NULL, NULL) &&
-						   !e1->enumerate(e1, NULL, NULL, NULL, NULL) &&
-							chunk_equals(serial_cached, serial))
-						{
-							e1->destroy(e1);
-							e->destroy(e);
-							replace_relation(rel, subject, issuer, scheme);
-							return rel->lock->unlock(rel->lock);
-						}
-						e1->destroy(e1);
-					}
-					rel->lock->unlock(rel->lock);
+					return rel->lock->unlock(rel->lock);
 				}
+				rel->lock->unlock(rel->lock);
 			}
 		}
-		e->destroy(e);
 	}
 
 	/* check for a unused relation slot first */
@@ -232,6 +293,20 @@ static void cache(private_cert_cache_t *this,
 			}
 			if (rel->lock->try_write_lock(rel->lock))
 			{
+				/* make sure to not replace a live CRL or OCSP relation with
+				 * an older version */
+				if (rel->subject &&
+					((type == CERT_X509_CRL &&
+					  type == rel->subject->get_type(rel->subject) &&
+					  handle_crl_relation(rel, subject, issuer, scheme)) ||
+					 (type == CERT_X509_OCSP_RESPONSE &&
+					  type == rel->subject->get_type(rel->subject) &&
+					  handle_ocsp_relation(rel, subject, issuer, scheme))))
+				{
+					/* dismissed or replaced, either way, we don't adjust the
+					 * hit count */
+					return rel->lock->unlock(rel->lock);
+				}
 				replace_relation(rel, subject, issuer, scheme);
 				rel->hits = 0;
 				return rel->lock->unlock(rel->lock);
