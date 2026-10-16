@@ -8,6 +8,18 @@ charon {}
 	**charon-cmd** instead of **charon**). For many options defaults can be
 	defined in the **libstrongswan** section.
 
+charon.accept_crls = no
+	Whether to accept CRLs in CERT payloads sent by the peer. Be aware that
+	enabling this option suppresses CRL fetches if a valid CRL is received.
+
+	Whether to accept CRLs in CERT payloads sent by the peer. Be aware that
+	enabling this option suppresses CRL fetches if a valid CRL is received. If
+	no newer CRL is cached locally already, this can allow a peer to prolong
+	its own revocation by sending a CRL that's still valid but doesn't list its
+	certificate. Since strongSwan doesn't send CRLs in CERT payloads, this
+	should only be enabled if connecting to a peer that does and CRLs are
+	strictly required but no CRL distribution points are available/reachable.
+
 charon.accept_private_algs = no
 	Deliberately violate the IKE standard's requirement and allow the use of
 	private algorithm identifiers, even if the peer implementation is unknown.

@@ -188,6 +188,13 @@ static void process_crl(cert_payload_t *payload, auth_cfg_t *auth)
 {
 	certificate_t *cert;
 
+	if (!lib->settings->get_bool(lib->settings, "%s.accept_crls", FALSE,
+								 lib->ns))
+	{
+		DBG1(DBG_IKE, "received CRL, but we don't accept any, ignore");
+		return;
+	}
+
 	cert = payload->get_cert(payload);
 	if (cert)
 	{
