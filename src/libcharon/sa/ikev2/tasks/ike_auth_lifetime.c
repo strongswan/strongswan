@@ -90,7 +90,8 @@ METHOD(task_t, build_i, status_t,
 METHOD(task_t, process_r, status_t,
 	private_ike_auth_lifetime_t *this, message_t *message)
 {
-	if (message->get_exchange_type(message) == INFORMATIONAL)
+	if (message->get_exchange_type(message) == INFORMATIONAL &&
+		this->ike_sa->has_condition(this->ike_sa, COND_AUTHENTICATED))
 	{
 		process_payloads(this, message);
 		return SUCCESS;

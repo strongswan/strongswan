@@ -431,7 +431,8 @@ METHOD(task_t, process_r, status_t,
 		/* only first IKE_AUTH */
 		this->public.task.process = (void*)return_need_more;
 	}
-	else if (message->get_exchange_type(message) == INFORMATIONAL)
+	else if (message->get_exchange_type(message) == INFORMATIONAL &&
+			 this->ike_sa->has_condition(this->ike_sa, COND_AUTHENTICATED))
 	{
 		host_t *me_new = NULL, *other, *other_old, *other_new = NULL;
 
@@ -483,7 +484,8 @@ METHOD(task_t, build_r, status_t,
 		}
 		return SUCCESS;
 	}
-	else if (message->get_exchange_type(message) == INFORMATIONAL)
+	else if (message->get_exchange_type(message) == INFORMATIONAL &&
+			 this->ike_sa->has_condition(this->ike_sa, COND_AUTHENTICATED))
 	{
 		if (this->natd)
 		{

@@ -33,6 +33,7 @@ exchange_tests_SOURCES = \
   suites/test_ike_redirect.c \
   suites/test_ike_rekey.c \
   suites/test_childless.c \
+  suites/test_informational.c \
   utils/exchange_test_asserts.h utils/exchange_test_asserts.c \
   utils/exchange_test_helper.h utils/exchange_test_helper.c \
   utils/job_asserts.h \
