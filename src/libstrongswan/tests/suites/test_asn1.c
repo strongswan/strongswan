@@ -117,14 +117,18 @@ START_TEST(test_asn1_known_oid)
 		{ OID_UNKNOWN,    chunk_from_chars(0x55, 0x04, 0x02) },
 		{ OID_COUNTRY,    chunk_from_chars(0x55, 0x04, 0x06) },
 		{ OID_STRONGSWAN, chunk_from_chars(0x2b, 0x06, 0x01, 0x04, 0x01,
-										   0x82, 0xa0, 0x2a, 0x01) }
+										   0x82, 0xa0, 0x2a, 0x01) },
+		{ OID_CERTIFICATE_POLICIES, chunk_from_chars(0x55, 0x1d, 0x20) },
+		{ OID_ANY_POLICY, chunk_from_chars(0x55, 0x1d, 0x20, 0x00) },
+		/* basicConstraints with suffix */
+		{ OID_UNKNOWN,    chunk_from_chars(0x55, 0x1d, 0x13, 0x01) },
 	};
 
 	int i;
 
 	for (i = 0; i < countof(test); i++)
 	{
-		ck_assert(asn1_known_oid(test[i].oid) == test[i].n);
+		ck_assert_int_eq(test[i].n, asn1_known_oid(test[i].oid));
 	}
 }
 END_TEST

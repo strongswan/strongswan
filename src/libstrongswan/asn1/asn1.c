@@ -99,14 +99,19 @@ int asn1_known_oid(chunk_t object)
 	{
 		if (oid_names[oid].octet == *object.ptr)
 		{
-			if (--object.len == 0 || oid_names[oid].down == 0)
+			if (--object.len == 0)
 			{
-				return oid;		  /* found terminal symbol */
+				/* found terminal symbol */
+				return oid;
 			}
-			else
+			else if (oid_names[oid].down == 0)
 			{
-				object.ptr++; oid++; /* advance to next hex octet */
+				/* no metadata to parse further octets */
+				return OID_UNKNOWN;
 			}
+			/* advance to next hex octet */
+			object.ptr++;
+			oid++;
 		}
 		else
 		{
