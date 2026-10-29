@@ -1,4 +1,4 @@
-.TH "PKI \-\-SIGNCRL" 1 "2019-05-06" "@PACKAGE_VERSION@" "strongSwan"
+.TH "PKI \-\-SIGNCRL" 1 "2026-10-29" "@PACKAGE_VERSION@" "strongSwan"
 .
 .SH "NAME"
 .
@@ -15,6 +15,8 @@ pki \-\-signcrl \- Issue a Certificate Revocation List (CRL) using a CA certific
 .OP \-\-lastcrl crl
 .OP \-\-basecrl crl
 .OP \-\-crluri uri
+.OP \-\-idp\-uri uri
+.OP \-\-only\-certs ee|ca
 .OP \-\-digest digest
 .OP \-\-rsa\-padding padding
 .OP \fR[\fB\-\-reason\ \fIreason\fR]\ \fR[\fB\-\-date\ \fIts\fR]\ \fB\-\-cert\ \fIfile\fB|\-\-serial\ \fIhex\fR
@@ -91,13 +93,26 @@ options, default:
 .B %d.%m.%y %T
 .TP
 .BI "\-a, \-\-lastcrl " crl
-CRL of lastUpdate to copy revocations from.
+CRL of lastUpdate to copy revocations and issuingDistributionPoint extension
+from (the latter only if \fB\-\-basecrl\fR is not used and no options that
+create an IDP are passed).
 .TP
 .BI "\-b, \-\-basecrl " crl
-Base CRL to create a delta CRL for.
+Base CRL to create a delta CRL for. The delta CRL inherits the
+issuingDistributionPoint extension of the base CRL if any (they have to match
+exactly), so any options that create an IDP are ignored.
 .TP
 .BI "\-u, \-\-crluri " uri
 Freshest delta CRL URI to include in CRL. Can be used multiple times.
+.TP
+.BI "\-i, \-\-idp\-uri " uri
+URI of the issuing distribution point.  If set, a critical
+issuingDistributionPoint extension restricting the CRL to that distribution
+point is added.  Can be used multiple times.
+.TP
+.B "\-C, \-\-only\-certs" ee|ca
+Restrict the CRL to only cover end entity or CA certificates. This sets the
+corresponding flag in the issuingDistributionPoint extension.
 .TP
 .BI "\-g, \-\-digest " digest
 Digest to use for signature creation. One of \fImd5\fR, \fIsha1\fR,
@@ -124,7 +139,8 @@ given before each certificate/serial on the command line).
 .BI "\-r, \-\-reason " reason
 The reason why the certificate was revoked. One of \fIkey\-compromise\fR,
 \fIca\-compromise\fR, \fIaffiliation\-changed\fR, \fIsuperseded\fR,
-\fIcessation\-of\-operation\fR, or \fIcertificate\-hold\fR.
+\fIcessation\-of\-operation\fR, \fIcertificate\-hold\fR,
+\fIprivilege\-withdrawn\fR, or \fIaa\-compromise\fR.
 .TP
 .BI "\-d, \-\-date " ts
 Revocation date as Unix timestamp. Defaults to the current time.
