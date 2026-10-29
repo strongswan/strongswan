@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2014-2017 Tobias Brunner
+ * Copyright (C) 2014-2026 Tobias Brunner
  * Copyright (C) 2008-2009 Martin Willi
  * Copyright (C) 2017-2022 Andreas Steffen
  *
@@ -112,6 +112,11 @@ struct private_x509_crl_t {
 	signature_params_t *scheme;
 
 	/**
+	 * Issuing Distribution Point (IDP) extension
+	 */
+	crl_idp_t *idp;
+
+	/**
 	 * Signature
 	 */
 	chunk_t signature;
@@ -138,6 +143,11 @@ extern chunk_t x509_parse_authorityKeyIdentifier(chunk_t blob, int level0,
  */
 extern bool x509_parse_crlDistributionPoints(chunk_t blob, int level0,
 											 linked_list_t *list);
+
+/**
+ * from x509_cert
+ */
+extern crl_idp_t *x509_parse_issuingDistributionPoint(chunk_t blob, int level0);
 
 /**
  * from x509_cert
@@ -315,6 +325,20 @@ static bool parse(private_x509_crl_t *this)
 						}
 						this->baseCrlNumber = object;
 						break;
+					case OID_ISSUING_DIST_POINT:
+					{
+						crl_idp_t *idp;
+
+						idp = x509_parse_issuingDistributionPoint(object,
+																  level);
+						if (!idp)
+						{
+							goto end;
+						}
+						crl_idp_destroy(this->idp);
+						this->idp = idp;
+						break;
+					}
 					default:
 						if (critical && lib->settings->get_bool(lib->settings,
 							"%s.x509.enforce_critical", TRUE, lib->ns))
@@ -397,6 +421,12 @@ METHOD(crl_t, get_authKeyIdentifier, chunk_t,
 	private_x509_crl_t *this)
 {
 	return this->authKeyIdentifier;
+}
+
+METHOD(crl_t, get_issuingDistributionPoint, const crl_idp_t*,
+	private_x509_crl_t *this)
+{
+	return this->idp;
 }
 
 METHOD(crl_t, is_delta_crl, bool,
@@ -584,6 +614,7 @@ METHOD(certificate_t, destroy, void,
 		this->crl_uris->destroy_function(this->crl_uris,
 										 (void*)x509_cdp_destroy);
 		signature_params_destroy(this->scheme);
+		crl_idp_destroy(this->idp);
 		DESTROY_IF(this->issuer);
 		free(this->authKeyIdentifier.ptr);
 		free(this->encoding.ptr);
@@ -625,6 +656,7 @@ static private_x509_crl_t* create_empty(void)
 				},
 				.get_serial = _get_serial,
 				.get_authKeyIdentifier = _get_authKeyIdentifier,
+				.get_issuingDistributionPoint = _get_issuingDistributionPoint,
 				.is_delta_crl = _is_delta_crl,
 				.create_delta_crl_uri_enumerator = _create_delta_crl_uri_enumerator,
 				.create_enumerator = _create_enumerator,

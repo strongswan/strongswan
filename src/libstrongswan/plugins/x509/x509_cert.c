@@ -4,7 +4,7 @@
  * Copyright (C) 2002 Mario Strasser
  * Copyright (C) 2000-2022 Andreas Steffen
  * Copyright (C) 2006-2009 Martin Willi
- * Copyright (C) 2008-2017 Tobias Brunner
+ * Copyright (C) 2008-2026 Tobias Brunner
  *
  * Copyright (C) secunet Security Networks AG
  *
@@ -35,6 +35,7 @@
 #include <asn1/asn1.h>
 #include <asn1/asn1_parser.h>
 #include <crypto/hashers/hasher.h>
+#include <credentials/certificates/crl.h>
 #include <credentials/keys/private_key.h>
 #include <collections/linked_list.h>
 #include <utils/identification.h>
@@ -935,6 +936,149 @@ end:
 	issuers->destroy_offset(issuers, offsetof(identification_t, destroy));
 
 	return success;
+}
+
+/**
+ * ASN.1 definition of issuingDistributionPoint
+ */
+static const asn1Object_t issuingDistributionPointObjects[] = {
+	{ 0, "issuingDistributionPoint",     ASN1_SEQUENCE,    ASN1_NONE            }, /*  0 */
+	{ 1,   "distributionPoint",          ASN1_CONTEXT_C_0, ASN1_OPT|ASN1_CHOICE }, /*  1 */
+	{ 2,     "fullName",                 ASN1_CONTEXT_C_0, ASN1_OPT|ASN1_OBJ    }, /*  2 */
+	{ 2,     "end choice",               ASN1_EOC,         ASN1_END|ASN1_CH     }, /*  3 */
+	{ 2,     "nameRelToCRLIssuer",       ASN1_CONTEXT_C_1, ASN1_OPT|ASN1_BODY   }, /*  4 */
+	{ 2,     "end choice",               ASN1_EOC,         ASN1_END|ASN1_CH     }, /*  5 */
+	{ 1,   "end opt/choices",            ASN1_EOC,         ASN1_END|ASN1_CHOICE }, /*  6 */
+	{ 1,   "onlyContainsUserCerts",      ASN1_CONTEXT_S_1, ASN1_OPT|ASN1_BODY   }, /*  7 */
+	{ 1,   "end opt",                    ASN1_EOC,         ASN1_END             }, /*  8 */
+	{ 1,   "onlyContainsCACerts",        ASN1_CONTEXT_S_2, ASN1_OPT|ASN1_BODY   }, /*  9 */
+	{ 1,   "end opt",                    ASN1_EOC,         ASN1_END             }, /* 10 */
+	{ 1,   "onlySomeReasons",            ASN1_CONTEXT_S_3, ASN1_OPT|ASN1_BODY   }, /* 11 */
+	{ 1,   "end opt",                    ASN1_EOC,         ASN1_END             }, /* 12 */
+	{ 1,   "indirectCRL",                ASN1_CONTEXT_S_4, ASN1_OPT|ASN1_BODY   }, /* 13 */
+	{ 1,   "end opt",                    ASN1_EOC,         ASN1_END             }, /* 14 */
+	{ 1,   "onlyContainsAttributeCerts", ASN1_CONTEXT_S_5, ASN1_OPT|ASN1_BODY   }, /* 15 */
+	{ 1,   "end opt",                    ASN1_EOC,         ASN1_END             }, /* 16 */
+	{ 0, "exit",                         ASN1_EOC,         ASN1_EXIT            }
+};
+#define IDP_FULLNAME				 2
+#define IDP_NAME_REL_TO_ISSUER		 4
+#define IDP_USER_CERTS				 7
+#define IDP_CA_CERTS				 9
+#define IDP_SOME_REASONS			11
+#define IDP_INDIRECT				13
+#define IDP_ATTR_CERTS				15
+
+/**
+ * Parse an Issuing Distribution Point (IDP) extension
+ */
+crl_idp_t *x509_parse_issuingDistributionPoint(chunk_t blob, int level0)
+{
+	asn1_parser_t *parser;
+	crl_idp_t *idp;
+	chunk_t object;
+	int objectID;
+	bool success = FALSE;
+
+	INIT(idp);
+
+	parser = asn1_parser_create(issuingDistributionPointObjects, blob);
+	parser->set_top_level(parser, level0);
+
+	while (parser->iterate(parser, &objectID, &object))
+	{
+		switch (objectID)
+		{
+			case IDP_FULLNAME:
+			{
+				enumerator_t *enumerator;
+				linked_list_t *uris;
+				identification_t *id;
+				char *uri;
+
+				uris = linked_list_create();
+				if (!x509_parse_generalNames(object,
+								parser->get_level(parser) + 1, TRUE, uris))
+				{
+					uris->destroy_offset(uris,
+										 offsetof(identification_t, destroy));
+					goto end;
+				}
+				enumerator = uris->create_enumerator(uris);
+				while (enumerator->enumerate(enumerator, &id))
+				{
+					if (gn_to_string(id, &uri))
+					{
+						array_insert_create(&idp->uris, ARRAY_TAIL, uri);
+					}
+				}
+				enumerator->destroy(enumerator);
+				uris->destroy_offset(uris,
+									 offsetof(identification_t, destroy));
+				break;
+			}
+			case IDP_NAME_REL_TO_ISSUER:
+				DBG1(DBG_ASN, "issuingDistributionPoint extension containing "
+					 "nameRelativeToCRLIssuer not supported");
+				goto end;
+			case IDP_USER_CERTS:
+				if (object.len && *object.ptr)
+				{
+					if (idp->only_certs)
+					{
+						goto end;
+					}
+					idp->only_certs = CRL_IDP_ONLY_USER_CERTS;
+				}
+				break;
+			case IDP_CA_CERTS:
+				if (object.len && *object.ptr)
+				{
+					if (idp->only_certs)
+					{
+						goto end;
+					}
+					idp->only_certs = CRL_IDP_ONLY_CA_CERTS;
+				}
+				break;
+			case IDP_SOME_REASONS:
+			{
+				DBG1(DBG_ASN, "issuingDistributionPoint extension containing "
+					 "onlySomeReasons not supported");
+				goto end;
+			}
+			case IDP_INDIRECT:
+				idp->indirect = object.len && *object.ptr;
+				break;
+			case IDP_ATTR_CERTS:
+				if (object.len && *object.ptr)
+				{
+					if (idp->only_certs)
+					{
+						goto end;
+					}
+					idp->only_certs = CRL_IDP_ONLY_ATTR_CERTS;
+				}
+				break;
+			default:
+				break;
+		}
+	}
+	success = parser->success(parser) && !crl_idp_is_empty(idp);
+
+end:
+	parser->destroy(parser);
+
+	if (!success)
+	{
+		crl_idp_destroy(idp);
+		return NULL;
+	}
+	else
+	{	/* store the raw encoding for exact scope matching */
+		idp->encoding = chunk_clone(blob);
+	}
+	return idp;
 }
 
 /**
