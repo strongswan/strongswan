@@ -346,15 +346,25 @@ static void print_x509(private_certificate_printer_t *this, x509_t *x509)
 }
 
 /**
+ * To print the certificate type scope of a CRL
+ */
+ENUM(idp_only_certs_names, CRL_IDP_ONLY_USER_CERTS, CRL_IDP_ONLY_ATTR_CERTS,
+	"user certificates",
+	"CA certificates",
+	"attribute certificates");
+
+/**
  * Print CRL specific information
  */
 static void print_crl(private_certificate_printer_t *this, crl_t *crl)
 {
 	enumerator_t *enumerator;
-	time_t ts;
+	const crl_idp_t *idp;
 	crl_reason_t reason;
+	char *uri;
+	time_t ts;
 	chunk_t chunk;
-	int count = 0;
+	int count = 0, i;
 	bool first;
 	x509_cdp_t *cdp;
 	FILE *f = this->f;
@@ -368,6 +378,30 @@ static void print_crl(private_certificate_printer_t *this, crl_t *crl)
 	}
 	chunk = crl->get_authKeyIdentifier(crl);
 	fprintf(f, "  authKeyId: %#B\n", &chunk);
+
+	idp = crl->get_issuingDistributionPoint(crl);
+	if (idp)
+	{
+		fprintf(f, "  issuingDistributionPoint:\n");
+		if (idp->only_certs)
+		{
+			fprintf(f, "    only contains: %N\n", idp_only_certs_names,
+					idp->only_certs);
+		}
+		fprintf(f, "    indirect CRL:  %s\n", idp->indirect ? "yes" : "no");
+		for (i = 0; i < array_count(idp->uris); i++)
+		{
+			array_get(idp->uris, i, &uri);
+			if (i == 0)
+			{
+				fprintf(f, "    URIs:          %s\n", uri);
+			}
+			else
+			{
+				fprintf(f, "                   %s\n", uri);
+			}
+		}
+	}
 
 	first = TRUE;
 	enumerator = crl->create_delta_crl_uri_enumerator(crl);
