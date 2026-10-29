@@ -101,6 +101,8 @@ enum builder_part_t {
 	BUILD_CERT,
 	/** CRL distribution point URIs, x509_cdp_t* */
 	BUILD_CRL_DISTRIBUTION_POINTS,
+	/** Issuing distribution point of a CRL, crl_idp_t* */
+	BUILD_ISSUING_DISTRIBUTION_POINT,
 	/** OCSP AuthorityInfoAccess locations, linked_list_t* containing char* */
 	BUILD_OCSP_ACCESS_LOCATIONS,
 	/** certificate path length constraint */

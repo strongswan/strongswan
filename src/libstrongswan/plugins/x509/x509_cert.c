@@ -2301,6 +2301,97 @@ chunk_t x509_build_crlDistributionPoints(linked_list_t *list, int extn)
 					asn1_wrap(ASN1_SEQUENCE, "m", crlDistributionPoints)));
 }
 
+/**
+ * Encode data for a new issuingDistributionPoint (IDP) extension
+ */
+static chunk_t build_issuingDistributionPoint(const crl_idp_t *idp)
+{
+	chunk_t dp = chunk_empty, ee_ca = chunk_empty, reasons = chunk_empty;
+	chunk_t indirect = chunk_empty, attr = chunk_empty;
+
+	if (array_count(idp->uris))
+	{
+		chunk_t fullname = chunk_empty, name;
+		char *uri;
+		int i;
+
+		for (i = 0; i < array_count(idp->uris); i++)
+		{
+			array_get(idp->uris, i, &uri);
+			name = asn1_wrap(ASN1_CONTEXT_S_6, "c", chunk_from_str(uri));
+			fullname = chunk_cat("mm", fullname, name);
+		}
+		dp = asn1_wrap(ASN1_CONTEXT_C_0, "m",
+				asn1_wrap(ASN1_CONTEXT_C_0, "m", fullname));
+	}
+	if (idp->only_certs == CRL_IDP_ONLY_USER_CERTS)
+	{
+		ee_ca = asn1_wrap(ASN1_CONTEXT_S_1, "c", chunk_from_chars(0xFF));
+	}
+	else if (idp->only_certs == CRL_IDP_ONLY_CA_CERTS)
+	{
+		ee_ca = asn1_wrap(ASN1_CONTEXT_S_2, "c", chunk_from_chars(0xFF));
+	}
+	else if (idp->only_certs == CRL_IDP_ONLY_ATTR_CERTS)
+	{
+		attr = asn1_wrap(ASN1_CONTEXT_S_5, "c", chunk_from_chars(0xFF));
+	}
+	if (idp->only_reasons)
+	{
+		uint8_t bits[2] = {0}, byte = 0, unused = 0;
+		u_int i;
+
+		/* encode reason flags MSB-first in the bit string */
+		for (i = 1; i < CRL_REASON_FLAG_MAX; i++)
+		{
+			if (idp->only_reasons & (1 << i))
+			{
+				byte = i / 8;
+				bits[byte] |= 0x80 >> i % 8;
+				unused = 7 - i % 8;
+			}
+		}
+		reasons = asn1_wrap(ASN1_CONTEXT_S_3, "cc",
+						chunk_from_chars(unused),
+						chunk_create(bits, byte + 1));
+	}
+	if (idp->indirect)
+	{
+		indirect = asn1_wrap(ASN1_CONTEXT_S_4, "c", chunk_from_chars(0xFF));
+	}
+	return asn1_wrap(ASN1_OCTET_STRING, "m",
+				asn1_wrap(ASN1_SEQUENCE, "mmmmm", dp, ee_ca, reasons, indirect,
+						  attr));
+}
+
+/**
+ * Encode a critical issuingDistributionPoint (IDP) extension for a CRL
+ */
+chunk_t x509_build_issuingDistributionPoint(const crl_idp_t *idp)
+{
+	chunk_t data;
+
+	/* we must not encode an empty extension */
+	if (!idp || (!idp->encoding.len && crl_idp_is_empty(idp)))
+	{
+		return chunk_empty;
+	}
+
+	/* prefer the raw encoding if provided */
+	if (idp->encoding.len)
+	{
+		data = asn1_wrap(ASN1_OCTET_STRING, "c", idp->encoding);
+	}
+	else
+	{
+		data = build_issuingDistributionPoint(idp);
+	}
+	return asn1_wrap(ASN1_SEQUENCE, "mmm",
+				asn1_build_known_oid(OID_ISSUING_DIST_POINT),
+				asn1_wrap(ASN1_BOOLEAN, "c", chunk_from_chars(0xFF)),
+				data);
+}
+
 static chunk_t generate_ts(traffic_selector_t *ts)
 {
 	chunk_t from, to;
