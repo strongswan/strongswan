@@ -114,23 +114,13 @@ METHOD(public_key_t, get_type, key_type_t,
 METHOD(public_key_t, get_keysize, int,
 	private_botan_ec_public_key_t *this)
 {
-	botan_mp_t p;
-	size_t bits = 0;
+	size_t bits;
 
-	if (botan_mp_init(&p))
+	if (botan_get_pubkey_field_bits(this->key, "p", &bits))
 	{
-		return 0;
+		return bits;
 	}
-
-	if (botan_pubkey_get_field(p, this->key, "p") ||
-		botan_mp_num_bits(p, &bits))
-	{
-		botan_mp_destroy(p);
-		return 0;
-	}
-
-	botan_mp_destroy(p);
-	return bits;
+	return 0;
 }
 
 METHOD(public_key_t, verify, bool,

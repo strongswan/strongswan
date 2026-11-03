@@ -226,6 +226,14 @@ enum encryption_scheme_t {
 extern enum_name_t *encryption_scheme_names;
 
 /**
+ * Limits for public RSA parameters
+ */
+#define RSA_MAX_PUBKEY_BITS 16384
+#define RSA_MAX_PUBKEY_BYTES ((RSA_MAX_PUBKEY_BITS + 7) / BITS_PER_BYTE)
+#define RSA_MAX_PUBEXP_BITS 64
+#define RSA_MAX_PUBEXP_BYTES ((RSA_MAX_PUBEXP_BITS + 7) / BITS_PER_BYTE)
+
+/**
  * Abstract interface of a public key.
  */
 struct public_key_t {

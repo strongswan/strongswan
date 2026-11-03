@@ -217,23 +217,13 @@ METHOD(public_key_t, encrypt, bool,
 METHOD(public_key_t, get_keysize, int,
 	private_botan_rsa_public_key_t *this)
 {
-	botan_mp_t n;
-	size_t bits = 0;
+	size_t bits;
 
-	if (botan_mp_init(&n))
+	if (botan_get_pubkey_field_bits(this->key, "n", &bits))
 	{
-		return 0;
+		return bits;
 	}
-
-	if (botan_pubkey_get_field(n, this->key, "n") ||
-		botan_mp_num_bits(n, &bits))
-	{
-		botan_mp_destroy(n);
-		return 0;
-	}
-
-	botan_mp_destroy(n);
-	return bits;
+	return 0;
 }
 
 METHOD(public_key_t, get_fingerprint, bool,
@@ -340,6 +330,15 @@ botan_rsa_public_key_t *botan_rsa_public_key_load(key_type_t type,
 	if (n.ptr && e.ptr && type == KEY_RSA)
 	{
 		botan_mp_t mp_n, mp_e;
+
+		n = chunk_skip_zero(n);
+		e = chunk_skip_zero(e);
+
+		if (!e.len || !n.len ||
+			e.len > RSA_MAX_PUBEXP_BYTES || n.len > RSA_MAX_PUBKEY_BYTES)
+		{
+			return NULL;
+		}
 
 		if (!chunk_to_botan_mp(n, &mp_n))
 		{

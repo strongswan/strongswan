@@ -524,6 +524,37 @@ static private_openssl_rsa_public_key_t *create_internal(EVP_PKEY *key)
 	return this;
 }
 
+/**
+ * Check that the RSA parameters don't exceed our limits.
+ */
+static bool check_rsa_params(EVP_PKEY *key)
+{
+	const BIGNUM *cbn_e;
+	BIGNUM *bn_e = NULL;
+	bool valid = FALSE;
+
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+	if (EVP_PKEY_get_bn_param(key, OSSL_PKEY_PARAM_RSA_E, &bn_e) <= 0)
+	{
+		return FALSE;
+	}
+	cbn_e = bn_e;
+#elif OPENSSL_VERSION_NUMBER >= 0x1010000fL
+	RSA *rsa = EVP_PKEY_get0_RSA(key);
+	cbn_e = RSA_get0_e(rsa);
+#else
+	RSA *rsa = EVP_PKEY_get1_RSA(key);
+	RSA_get0_key(rsa, NULL, &cbn_e, NULL);
+	RSA_free(rsa);
+#endif
+
+	valid = EVP_PKEY_bits(key) <= RSA_MAX_PUBKEY_BITS &&
+			BN_num_bits(cbn_e) <= RSA_MAX_PUBEXP_BITS;
+
+	BN_free(bn_e);
+	return valid;
+}
+
 /*
  * Described in header
  */
@@ -531,7 +562,7 @@ public_key_t *openssl_rsa_public_key_create(EVP_PKEY *key)
 {
 	private_openssl_rsa_public_key_t *this;
 
-	if (!key || EVP_PKEY_base_id(key) != EVP_PKEY_RSA)
+	if (!key || EVP_PKEY_base_id(key) != EVP_PKEY_RSA || !check_rsa_params(key))
 	{
 		EVP_PKEY_free(key);
 		return NULL;
@@ -642,6 +673,11 @@ public_key_t *openssl_rsa_public_key_load(key_type_t type, va_list args)
 	}
 	if (!key)
 	{
+		return NULL;
+	}
+	if (!check_rsa_params(key))
+	{
+		EVP_PKEY_free(key);
 		return NULL;
 	}
 	this = create_internal(key);

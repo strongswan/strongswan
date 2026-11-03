@@ -17,6 +17,8 @@
 
 #include "test_suite.h"
 
+#include <asn1/asn1.h>
+#include <asn1/oid.h>
 #include <plugins/plugin_feature.h>
 #include <credentials/keys/signature_params.h>
 
@@ -778,6 +780,102 @@ START_TEST(test_load)
 
 	pubkey->destroy(pubkey);
 	privkey->destroy(privkey);
+}
+END_TEST
+
+/**
+ * Build a DER-encoded subjectPublicKeyInfo for the given RSA public key params
+ */
+static chunk_t build_rsa_spki(chunk_t n, chunk_t e)
+{
+	chunk_t rsa_pubkey, spki;
+
+	rsa_pubkey = asn1_wrap(ASN1_SEQUENCE, "mm",
+						   asn1_integer("c", n), asn1_integer("c", e));
+	spki = public_key_info_encode(rsa_pubkey, OID_RSA_ENCRYPTION, NULL);
+	chunk_free(&rsa_pubkey);
+	return spki;
+}
+
+START_TEST(test_load_limits)
+{
+	public_key_t *pubkey;
+	chunk_t n, e, asn1;
+	bool der = lib->plugins->has_feature(lib->plugins,
+										 PLUGIN_PROVIDE(PUBKEY, KEY_ANY));
+
+	/* 16384-bit moduli are currently accepted */
+	n = chunk_alloc(RSA_MAX_PUBKEY_BYTES);
+	memset(n.ptr, 0xff, n.len);
+	e = chunk_from_chars(0x01,0x00,0x01);
+
+	pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY, KEY_RSA,
+								BUILD_RSA_MODULUS, n, BUILD_RSA_PUB_EXP, e,
+								BUILD_END);
+	ck_assert(pubkey);
+	pubkey->destroy(pubkey);
+	chunk_free(&n);
+
+	/* 16385-bit modulus, must be rejected */
+	n = chunk_alloc(RSA_MAX_PUBKEY_BYTES + 1);
+	memset(n.ptr, 0xff, n.len);
+	n.ptr[0] = 0x01;
+
+	pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY, KEY_RSA,
+								BUILD_RSA_MODULUS, n, BUILD_RSA_PUB_EXP, e,
+								BUILD_END);
+	fail_if(pubkey, "RSA public key with oversized modulus is accepted");
+
+	if (der)
+	{
+		asn1 = build_rsa_spki(n, e);
+		pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY,
+									KEY_ANY, BUILD_BLOB_ASN1_DER, asn1,
+									BUILD_END);
+		fail_if(pubkey, "RSA public key with oversized modulus is accepted "
+				"via DER encoding");
+		chunk_free(&asn1);
+	}
+	chunk_free(&n);
+
+	/* 64-bit exponents are currently accepted, use a 2048-bit modulus */
+	n = chunk_alloc(256);
+	memset(n.ptr, 0xff, n.len);
+	e = chunk_alloc(RSA_MAX_PUBEXP_BYTES);
+	memset(e.ptr, 0, e.len);
+	e.ptr[0] = 0x80;
+	e.ptr[e.len - 1] = 0x01;
+
+	pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY, KEY_RSA,
+								BUILD_RSA_MODULUS, n, BUILD_RSA_PUB_EXP, e,
+								BUILD_END);
+	ck_assert(pubkey);
+	pubkey->destroy(pubkey);
+	chunk_free(&e);
+
+	/* 65-bit exponent, must be rejected */
+	e = chunk_alloc(RSA_MAX_PUBEXP_BYTES + 1);
+	memset(e.ptr, 0, e.len);
+	e.ptr[0] = 0x01;
+	e.ptr[e.len - 1] = 0x01;
+
+	pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY, KEY_RSA,
+								BUILD_RSA_MODULUS, n, BUILD_RSA_PUB_EXP, e,
+								BUILD_END);
+	fail_if(pubkey, "RSA public key with oversized exponent is accepted");
+
+	if (der)
+	{
+		asn1 = build_rsa_spki(n, e);
+		pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY,
+									KEY_ANY, BUILD_BLOB_ASN1_DER, asn1,
+									BUILD_END);
+		fail_if(pubkey, "RSA public key with oversized exponent is accepted "
+				"via DER encoding");
+		chunk_free(&asn1);
+	}
+	chunk_free(&n);
+	chunk_free(&e);
 }
 END_TEST
 
@@ -5565,6 +5663,7 @@ Suite *rsa_suite_create()
 
 	tc = tcase_create("load");
 	tcase_add_loop_test(tc, test_load, 0, countof(keys));
+	tcase_add_test(tc, test_load_limits);
 	suite_add_tcase(s, tc);
 
 	tc = tcase_create("sign");

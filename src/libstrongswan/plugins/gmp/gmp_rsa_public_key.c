@@ -465,7 +465,18 @@ gmp_rsa_public_key_t *gmp_rsa_public_key_load(key_type_t type, va_list args)
 		}
 		break;
 	}
-	if (!e.len || !n.len || (n.ptr[n.len-1] & 0x01) == 0)
+
+	if (!e.ptr || !n.ptr)
+	{
+		return NULL;
+	}
+
+	e = chunk_skip_zero(e);
+	n = chunk_skip_zero(n);
+
+	if (!e.len || !n.len ||
+		e.len > RSA_MAX_PUBEXP_BYTES || n.len > RSA_MAX_PUBKEY_BYTES ||
+		(n.ptr[n.len-1] & 0x01) == 0)
 	{
 		return NULL;
 	}

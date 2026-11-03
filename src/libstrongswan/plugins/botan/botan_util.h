@@ -64,6 +64,18 @@ int botan_view_to_chunk(botan_view_ctx ctx, const uint8_t *data, size_t len);
 const char *botan_get_hash(hash_algorithm_t hash);
 
 /**
+ * Get the number of bits in the given public key field (e.g. "n" for the RSA
+ * modulus).
+ *
+ * @param key		public key object
+ * @param field		field name
+ * @param[out] bits	number of bits
+ * @return			TRUE if field found and number of bits determined
+ */
+bool botan_get_pubkey_field_bits(botan_pubkey_t key, const char *field,
+								 size_t *bits);
+
+/**
  * Get the encoding of a botan_pubkey_t.
  *
  * @param pubkey	public key object

@@ -496,6 +496,15 @@ static private_wolfssl_rsa_public_key_t *create_empty()
 	return this;
 }
 
+/**
+ * Check that the RSA parameters don't exceed our limits.
+ */
+static bool check_rsa_params(private_wolfssl_rsa_public_key_t *this)
+{
+	return mp_count_bits(&this->rsa.n) <= RSA_MAX_PUBKEY_BITS &&
+		   mp_count_bits(&this->rsa.e) <= RSA_MAX_PUBEXP_BITS;
+}
+
 /*
  * Described in header
  */
@@ -542,7 +551,8 @@ wolfssl_rsa_public_key_t *wolfssl_rsa_public_key_load(key_type_t type,
 			case KEY_RSA:
 				idx = 0;
 				if (wc_RsaPublicKeyDecode(blob.ptr, &idx, &this->rsa,
-										  blob.len) != 0)
+										  blob.len) != 0 ||
+					!check_rsa_params(this))
 				{
 					destroy(this);
 					return NULL;
@@ -557,7 +567,8 @@ wolfssl_rsa_public_key_t *wolfssl_rsa_public_key_load(key_type_t type,
 	else if (n.ptr && e.ptr && type == KEY_RSA)
 	{
 		if (wc_RsaPublicKeyDecodeRaw(n.ptr, n.len, e.ptr, e.len,
-									 &this->rsa) != 0)
+									 &this->rsa) != 0 ||
+			!check_rsa_params(this))
 		{
 			destroy(this);
 			return NULL;

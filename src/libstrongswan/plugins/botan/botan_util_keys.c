@@ -113,7 +113,19 @@ public_key_t *botan_public_key_load(key_type_t type, va_list args)
 #ifdef BOTAN_HAS_RSA
 	if (streq(name, "RSA") && (type == KEY_ANY || type == KEY_RSA))
 	{
-		this = (public_key_t*)botan_rsa_public_key_adopt(pubkey);
+		size_t bits;
+
+		if (botan_get_pubkey_field_bits(pubkey, "n", &bits) &&
+			bits <= RSA_MAX_PUBKEY_BITS &&
+			botan_get_pubkey_field_bits(pubkey, "e", &bits) &&
+			bits <= RSA_MAX_PUBEXP_BITS)
+		{
+			this = (public_key_t*)botan_rsa_public_key_adopt(pubkey);
+		}
+		else
+		{
+			botan_pubkey_destroy(pubkey);
+		}
 	}
 	else
 #endif
