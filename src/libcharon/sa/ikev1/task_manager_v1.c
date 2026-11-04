@@ -1458,15 +1458,12 @@ METHOD(task_manager_t, process_message, status_t,
 		msg->set_request(msg, TRUE);
 		charon->bus->message(charon->bus, msg, TRUE, FALSE);
 		status = parse_message(this, msg);
-		if (status == NEED_MORE)
-		{
-			return SUCCESS;
-		}
-		if (status != SUCCESS)
+		if (status == DESTROY_ME)
 		{
 			return status;
 		}
-		/* if this IKE_SA is virgin, we check for a config */
+		/* if this IKE_SA is virgin, we check for a config. make sure to do this
+		 * also for incomplete fragmented messages, so a timeout is scheduled */
 		if (this->ike_sa->get_ike_cfg(this->ike_sa) == NULL)
 		{
 			ike_sa_id_t *ike_sa_id;
@@ -1492,6 +1489,24 @@ METHOD(task_manager_t, process_message, status_t,
 					lib->settings->get_int(lib->settings,
 							"%s.half_open_timeout", HALF_OPEN_IKE_SA_TIMEOUT,
 							lib->ns));
+			/* for incomplete or invalid initial fragments, we update the hosts
+			 * and state so the half-open entry stays and the job queued above
+			 * will delete it */
+			if (status != SUCCESS &&
+				this->ike_sa->get_state(this->ike_sa) == IKE_CREATED)
+			{
+				this->ike_sa->update_hosts(this->ike_sa, me, other,
+										   UPDATE_HOSTS_FORCE_ADDRS);
+				this->ike_sa->set_state(this->ike_sa, IKE_CONNECTING);
+			}
+		}
+		if (status == NEED_MORE)
+		{
+			return SUCCESS;
+		}
+		if (status != SUCCESS)
+		{
+			return status;
 		}
 		this->ike_sa->update_hosts(this->ike_sa, me, other, UPDATE_HOSTS_FORCE_ADDRS);
 		charon->bus->message(charon->bus, msg, TRUE, TRUE);
