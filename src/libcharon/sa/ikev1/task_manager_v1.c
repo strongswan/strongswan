@@ -1234,13 +1234,25 @@ static status_t handle_fragment(private_task_manager_t *this, message_t *msg)
 		}
 	}
 	status = this->defrag->add_fragment(this->defrag, msg);
-	if (status == SUCCESS)
+	switch (status)
 	{
-		lib->processor->queue_job(lib->processor,
+		case SUCCESS:
+			lib->processor->queue_job(lib->processor,
 							(job_t*)process_message_job_create(this->defrag));
-		this->defrag = NULL;
-		/* do not process the last fragment */
-		status = NEED_MORE;
+			this->defrag = NULL;
+			/* do not process the last fragment */
+			status = NEED_MORE;
+			break;
+		case NEED_MORE:
+		case INVALID_ARG:
+			/* keep working on collecting valid fragments */
+			break;
+		default:
+			/* avoid preventing new fragments from getting processed after
+			 * failed reassembly if the message was oversized/invalid */
+			this->defrag->destroy(this->defrag);
+			this->defrag = NULL;
+			break;
 	}
 	return status;
 }
