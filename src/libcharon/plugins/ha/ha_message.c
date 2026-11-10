@@ -82,7 +82,7 @@ typedef struct identification_encoding_t identification_encoding_t;
  */
 struct identification_encoding_t {
 	uint8_t type;
-	uint8_t len;
+	uint16_t len;
 	char encoding[];
 } __attribute__((packed));
 
@@ -180,7 +180,7 @@ METHOD(ha_message_t, add_attribute, void,
 			enc = (identification_encoding_t*)(this->buf.ptr + this->buf.len);
 			this->buf.len += sizeof(identification_encoding_t) + data.len;
 			enc->type = id->get_type(id);
-			enc->len = data.len;
+			enc->len = htons(data.len);
 			memcpy(enc->encoding, data.ptr, data.len);
 			break;
 		}
@@ -412,20 +412,25 @@ METHOD(enumerator_t, attribute_enumerate, bool,
 		case HA_REMOTE_EAP_ID:
 		{
 			identification_encoding_t *enc;
+			size_t len;
 
 			enc = (identification_encoding_t*)(this->buf.ptr);
-			if (this->buf.len < sizeof(identification_encoding_t) ||
-				this->buf.len < sizeof(identification_encoding_t) + enc->len)
+			if (this->buf.len < sizeof(identification_encoding_t))
+			{
+				return FALSE;
+			}
+			len = ntohs(enc->len);
+			if (this->buf.len < sizeof(identification_encoding_t) + len)
 			{
 				return FALSE;
 			}
 			value->id = identification_create_from_encoding(enc->type,
-										chunk_create(enc->encoding, enc->len));
+											chunk_create(enc->encoding, len));
 			*attr_out = attr;
 			this->cleanup = (void*)value->id->destroy;
 			this->cleanup_data = value->id;
 			this->buf = chunk_skip(this->buf,
-								sizeof(identification_encoding_t) + enc->len);
+								   sizeof(identification_encoding_t) + len);
 			return TRUE;
 		}
 		/* host_t* */
