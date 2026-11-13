@@ -458,6 +458,26 @@ static eap_payload_t* client_process_eap(private_eap_authenticator_t *this,
 			return eap_payload_create_nak(in->get_identifier(in), 0, 0,
 										  in->is_expanded(in));
 		}
+		if (this->require_mutual && !this->method->is_mutual(this->method))
+		{	/* we require mutual authentication due to EAP-only */
+			if (vendor)
+			{
+				DBG1(DBG_IKE, "EAP-only authentication requires a mutual and "
+					 "MSK deriving EAP method, but %d-%N is not", type,
+					 pen_names, vendor);
+			}
+			else
+			{
+				DBG1(DBG_IKE, "EAP-only authentication requires a mutual and "
+					 "MSK deriving EAP method, but %N is not", eap_type_names,
+					 type);
+			}
+			this->method->destroy(this->method);
+			this->method = NULL;
+			/* no point in requesting a different method if the server requested
+			 * a non-mutual method for EAP-only, as mandated by RFC 5998 */
+			return NULL;
+		}
 	}
 
 	type = this->method->get_type(this->method, &vendor);
@@ -669,16 +689,6 @@ METHOD(authenticator_t, process_client, status_t,
 		{
 			return FAILED;
 		}
-		if (this->require_mutual && !this->method->is_mutual(this->method))
-		{	/* we require mutual authentication due to EAP-only */
-#if DEBUG_LEVEL >= 1
-			pen_t vendor;
-			DBG1(DBG_IKE, "EAP-only authentication requires a mutual and "
-				 "MSK deriving EAP method, but %N is not",
-				 eap_type_names, this->method->get_type(this->method, &vendor));
-#endif
-			return FAILED;
-		}
 		return SUCCESS;
 	}
 
@@ -785,7 +795,7 @@ METHOD(authenticator_t, is_mutual, bool,
 			return this->method->is_mutual(this->method);
 		}
 	}
-	/* we don't know yet, but insist on it after EAP is complete */
+	/* we don't know yet, but insist on it once the method is instantiated */
 	this->require_mutual = TRUE;
 	return TRUE;
 }
