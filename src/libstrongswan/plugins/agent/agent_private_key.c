@@ -32,10 +32,6 @@
 #include <utils/chunk.h>
 #include <utils/debug.h>
 
-#ifndef UNIX_PATH_MAX
-#define UNIX_PATH_MAX 108
-#endif /* UNIX_PATH_MAX */
-
 typedef struct private_agent_private_key_t private_agent_private_key_t;
 typedef enum agent_msg_type_t agent_msg_type_t;
 
@@ -156,9 +152,10 @@ static bool connect_socket(int fd, char *path)
 {
 	struct sockaddr_un addr;
 
+	memset(&addr, 0, sizeof(addr));
 	addr.sun_family = AF_UNIX;
-	addr.sun_path[UNIX_PATH_MAX - 1] = '\0';
-	strncpy(addr.sun_path, path, UNIX_PATH_MAX - 1);
+	strncpy(addr.sun_path, path, sizeof(addr.sun_path));
+	addr.sun_path[sizeof(addr.sun_path)-1] = '\0';
 	return connect(fd, (struct sockaddr*)&addr, SUN_LEN(&addr)) == 0;
 }
 
