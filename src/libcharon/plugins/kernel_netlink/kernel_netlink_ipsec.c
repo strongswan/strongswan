@@ -819,6 +819,8 @@ static uint8_t mode2kernel(ipsec_mode_t mode)
 static void host2xfrm(host_t *host, xfrm_address_t *xfrm)
 {
 	chunk_t chunk = host->get_address(host);
+
+	memset(xfrm, 0, sizeof(xfrm_address_t));
 	memcpy(xfrm, chunk.ptr, min(chunk.len, sizeof(xfrm_address_t)));
 }
 
@@ -854,6 +856,7 @@ static void ts2subnet(traffic_selector_t* ts,
 
 	ts->to_subnet(ts, &net_host, mask);
 	net_chunk = net_host->get_address(net_host);
+	memset(net, 0, sizeof(xfrm_address_t));
 	memcpy(net, net_chunk.ptr, net_chunk.len);
 	net_host->destroy(net_host);
 }
