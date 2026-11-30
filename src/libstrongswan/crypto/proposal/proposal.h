@@ -247,7 +247,7 @@ proposal_t *proposal_create_v1(protocol_id_t protocol, uint8_t number,
  * Create a default proposal.
  *
  * @param protocol			protocol, such as PROTO_ESP
- * @return					proposal_t object
+ * @return					proposal_t object, NULL if none supported
  */
 proposal_t *proposal_create_default(protocol_id_t protocol);
 
