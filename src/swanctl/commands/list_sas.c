@@ -396,8 +396,9 @@ CALLBACK(list_cb, void,
 	}
 }
 
-static int list_sas(vici_conn_t *conn)
+static int list_sas()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	bool noblock = FALSE;
@@ -438,6 +439,11 @@ static int list_sas(vici_conn_t *conn)
 				return command_usage("invalid --list-sas option");
 		}
 		break;
+	}
+
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
 	}
 	if (vici_register(conn, "list-sa", list_cb, &format) != 0)
 	{
@@ -490,8 +496,9 @@ CALLBACK(close_cb, void,
 	send_sigint();
 }
 
-static int monitor_sas(vici_conn_t *conn)
+static int monitor_sas()
 {
+	vici_conn_t *conn;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
 	char *arg;
 	int ret = 0;
@@ -516,6 +523,10 @@ static int monitor_sas(vici_conn_t *conn)
 		break;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	vici_on_close(conn, close_cb, &ret);
 
 	if (vici_register(conn, "ike-updown", list_cb, &format) != 0)

@@ -1004,8 +1004,9 @@ int load_creds_cfg(vici_conn_t *conn, command_format_options_t format,
 	return 0;
 }
 
-static int load_creds(vici_conn_t *conn)
+static int load_creds()
 {
+	vici_conn_t *conn;
 	bool clear = FALSE, noprompt = FALSE;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
 	settings_t *cfg;
@@ -1047,6 +1048,10 @@ static int load_creds(vici_conn_t *conn)
 		return EINVAL;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	ret = load_creds_cfg(conn, format, cfg, clear, noprompt);
 
 	cfg->destroy_clear(cfg);

@@ -64,7 +64,7 @@ struct command_option_t {
  */
 struct command_t {
 	/** Function implementing the command */
-	int (*call)(vici_conn_t *conn);
+	int (*call)(void);
 	/** short option character */
 	char op;
 	/** long option string */
@@ -111,5 +111,16 @@ int command_dispatch();
  * Show usage information of active command.
  */
 int command_usage(char *error, ...);
+
+/**
+ * Connect to the configured vici socket.  If successfully connected, the
+ * connection is owned by the command dispatcher, so no need to disconnect
+ * manually.  If connecting fails, an error and usage output is printed
+ * automatically and errno is set appropriately.
+ *
+ * @param[out] conn		connection if successful (owned by command dispatcher)
+ * @return				TRUE if connected successfully, FALSE otherwise
+ */
+bool command_connect_vici(vici_conn_t **conn);
 
 #endif /** COMMAND_H_ @}*/

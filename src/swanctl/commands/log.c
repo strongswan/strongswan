@@ -38,8 +38,9 @@ CALLBACK(log_cb, void,
 	}
 }
 
-static int logcmd(vici_conn_t *conn)
+static int logcmd()
 {
+	vici_conn_t *conn;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
 	char *arg;
 	int ret;
@@ -64,6 +65,10 @@ static int logcmd(vici_conn_t *conn)
 		break;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	if (vici_register(conn, "log", log_cb, &format) != 0)
 	{
 		ret = errno;

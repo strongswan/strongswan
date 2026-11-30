@@ -35,8 +35,9 @@ CALLBACK(types, int,
 	return vici_parse_cb(res, NULL, algs, NULL, NULL);
 }
 
-static int algorithms(vici_conn_t *conn)
+static int algorithms()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	char *arg;
@@ -63,6 +64,10 @@ static int algorithms(vici_conn_t *conn)
 		break;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	req = vici_begin("get-algorithms");
 	res = vici_submit(req, conn);
 	if (!res)

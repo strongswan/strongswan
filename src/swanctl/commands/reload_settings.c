@@ -18,8 +18,9 @@
 
 #include <errno.h>
 
-static int reload_settings(vici_conn_t *conn)
+static int reload_settings()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	char *arg;
@@ -46,6 +47,10 @@ static int reload_settings(vici_conn_t *conn)
 		break;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	req = vici_begin("reload-settings");
 	res = vici_submit(req, conn);
 	if (!res)
