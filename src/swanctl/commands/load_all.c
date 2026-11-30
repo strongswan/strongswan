@@ -27,8 +27,9 @@
 #include "load_pools.h"
 #include "load_conns.h"
 
-static int load_all(vici_conn_t *conn)
+static int load_all()
 {
+	vici_conn_t *conn;
 	bool clear = FALSE, noprompt = FALSE;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
 	settings_t *cfg;
@@ -70,6 +71,10 @@ static int load_all(vici_conn_t *conn)
 		return EINVAL;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		ret = errno;
+	}
 	if (ret == 0)
 	{
 		ret = load_creds_cfg(conn, format, cfg, clear, noprompt);

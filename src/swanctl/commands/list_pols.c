@@ -113,8 +113,9 @@ CALLBACK(list_cb, void,
 	}
 }
 
-static int list_pols(vici_conn_t *conn)
+static int list_pols()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	bool trap = FALSE, drop = FALSE, pass = FALSE;
@@ -152,6 +153,11 @@ static int list_pols(vici_conn_t *conn)
 				return command_usage("invalid --list-pols option");
 		}
 		break;
+	}
+
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
 	}
 	if (!trap && !drop && !pass)
 	{

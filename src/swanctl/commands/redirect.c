@@ -18,8 +18,9 @@
 
 #include <errno.h>
 
-static int redirect(vici_conn_t *conn)
+static int redirect()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
@@ -59,6 +60,11 @@ static int redirect(vici_conn_t *conn)
 				return command_usage("invalid --redirect option");
 		}
 		break;
+	}
+
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
 	}
 	req = vici_begin("redirect");
 	if (ike)

@@ -52,8 +52,9 @@ CALLBACK(list_pool, int,
 	return vici_parse_cb(res, list_leases, NULL, NULL, name);
 }
 
-static int list_pools(vici_conn_t *conn)
+static int list_pools()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
@@ -87,6 +88,10 @@ static int list_pools(vici_conn_t *conn)
 		break;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	req = vici_begin("get-pools");
 	if (leases)
 	{

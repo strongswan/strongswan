@@ -27,8 +27,9 @@ CALLBACK(list, int,
 	return 0;
 }
 
-static int stats(vici_conn_t *conn)
+static int stats()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	char *arg;
@@ -55,6 +56,10 @@ static int stats(vici_conn_t *conn)
 		break;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	req = vici_begin("stats");
 	res = vici_submit(req, conn);
 	if (!res)

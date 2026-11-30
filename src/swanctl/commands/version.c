@@ -18,8 +18,9 @@
 
 #include <errno.h>
 
-static int version(vici_conn_t *conn)
+static int version()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	char *arg;
@@ -52,10 +53,14 @@ static int version(vici_conn_t *conn)
 
 	if (!daemon)
 	{
-		printf("strongSwan swanctl %s\n", VERSION);
+		printf("strongSwan %s swanctl\n", VERSION);
 		return 0;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	req = vici_begin("version");
 	res = vici_submit(req, conn);
 	if (!res)

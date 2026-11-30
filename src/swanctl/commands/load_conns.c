@@ -425,8 +425,9 @@ int load_conns_cfg(vici_conn_t *conn, command_format_options_t format,
 	return EINVAL;
 }
 
-static int load_conns(vici_conn_t *conn)
+static int load_conns()
 {
+	vici_conn_t *conn;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
 	settings_t *cfg;
 	char *arg, *file = NULL;
@@ -461,7 +462,14 @@ static int load_conns(vici_conn_t *conn)
 		return EINVAL;
 	}
 
-	ret = load_conns_cfg(conn, format, cfg);
+	if (!command_connect_vici(&conn))
+	{
+		ret = errno;
+	}
+	else
+	{
+		ret = load_conns_cfg(conn, format, cfg);
+	}
 
 	cfg->destroy_clear(cfg);
 

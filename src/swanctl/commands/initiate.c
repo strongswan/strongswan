@@ -36,8 +36,9 @@ CALLBACK(log_cb, void,
 	}
 }
 
-static int initiate(vici_conn_t *conn)
+static int initiate()
 {
+	vici_conn_t *conn;
 	vici_req_t *req;
 	vici_res_t *res;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
@@ -76,6 +77,10 @@ static int initiate(vici_conn_t *conn)
 		break;
 	}
 
+	if (!command_connect_vici(&conn))
+	{
+		return errno;
+	}
 	if (vici_register(conn, "control-log", log_cb, &format) != 0)
 	{
 		ret = errno;

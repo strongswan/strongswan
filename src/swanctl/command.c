@@ -53,6 +53,11 @@ static int help_idx;
  */
 static char *uri = NULL;
 
+/**
+ * VICI connection if command opened one
+ */
+static vici_conn_t *conn = NULL;
+
 static int argc;
 
 static char **argv;
@@ -372,27 +377,6 @@ static void cleanup()
 	options->destroy(options);
 }
 
-/**
- * Open vici connection, call a command
- */
-static int call_command(command_t *cmd)
-{
-	vici_conn_t *conn;
-	int ret;
-
-	conn = vici_connect(uri);
-	if (!conn)
-	{
-		ret = errno;
-		command_usage("connecting to '%s' URI failed: %s",
-					  uri ?: "default", strerror(errno));
-		return ret;
-	}
-	ret = cmd->call(conn);
-	vici_disconnect(conn);
-	return ret;
-}
-
 /*
  * Described in header
  */
@@ -434,18 +418,32 @@ int command_init(int c, char *v[])
 	return command_usage(op != EOF ? "invalid command" : NULL);
 }
 
-
 /*
  * Described in header
  */
 int command_dispatch()
 {
-	/* no callback registered for --help and we don't want to connect to the
-	 * socket anyway */
+	int ret;
+
+	/* no callback registered for --help */
 	if (active == help_idx)
 	{
 		return command_usage(NULL);
 	}
+	ret = cmds[active].call();
+	if (conn)
+	{
+		vici_disconnect(conn);
+	}
+	return ret;
+}
+
+/*
+ * Described in header
+ */
+bool command_connect_vici(vici_conn_t **out)
+{
+	int err;
 
 	if (!uri)
 	{
@@ -453,5 +451,15 @@ int command_dispatch()
 				lib->settings->get_str(lib->settings, "%s.plugins.vici.socket",
 									   NULL, lib->ns), lib->ns);
 	}
-	return call_command(&cmds[active]);
+	conn = vici_connect(uri);
+	if (!conn)
+	{
+		err = errno;
+		command_usage("connecting to '%s' URI failed: %s",
+					  uri ?: "default", strerror(errno));
+		errno = err;
+		return FALSE;
+	}
+	*out = conn;
+	return TRUE;
 }

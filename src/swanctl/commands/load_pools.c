@@ -248,8 +248,9 @@ int load_pools_cfg(vici_conn_t *conn, command_format_options_t format,
 	return EINVAL;
 }
 
-static int load_pools(vici_conn_t *conn)
+static int load_pools()
 {
+	vici_conn_t *conn;
 	command_format_options_t format = COMMAND_FORMAT_NONE;
 	settings_t *cfg;
 	char *arg, *file = NULL;
@@ -284,7 +285,14 @@ static int load_pools(vici_conn_t *conn)
 		return EINVAL;
 	}
 
-	ret = load_pools_cfg(conn, format, cfg);
+	if (!command_connect_vici(&conn))
+	{
+		ret = errno;
+	}
+	else
+	{
+		ret = load_pools_cfg(conn, format, cfg);
+	}
 
 	cfg->destroy_clear(cfg);
 
