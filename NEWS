@@ -1,17 +1,53 @@
 strongswan-6.2.0
 ----------------
 
+- CVE-2026-132811 - Fixed a vulnerability in libcharon related to the handling
+  of IKE_AUTH responses without an AUTH payload in EAP scenarios that can result
+  in the disclosure of the client's password (hash) to an unauthenticated peer.
+
+- CVE-2026-132812 - Fixed a vulnerability in libcharon, libstrongswan and the
+  revocation plugin related to the handling of CRLs received in CERT payloads
+  that can prevent a revoked peer's certificate from being rejected.
+
+- CVE-2026-132813 - Fixed a vulnerability in libpttls related to the handling of
+  PT-TLS messages that can result in a DoS or a crash.
+
+- CVE-2026-132815 - Fixed a vulnerability in libstrongswan related to the
+  handling of hash-and-URL CERT payloads that can result in SSRF or a DoS.
+
+- CVE-2026-132816 - Fixed a vulnerability in libcharon related to the handling
+  of fragmented initial IKEv1 messages that can result in a DoS.
+
+- CVE-2026-132817 - Fixed a vulnerability in libcharon related to the handling
+  of an INFORMATIONAL request containing an AUTH_LIFETIME notify on an
+  unestablished IKE SA that can result in a crash.
+
+- CVE-2026-132818 - Fixed a vulnerability in the gmp and botan plugins related
+  to the handling of very large RSA public keys that can result in a DoS.
+
+- CVE-2026-132819 - Fixed a vulnerability in the ha plugin related to the
+  encoding of long IKE and EAP identities that can result in a deadlock or
+  potential state manipulation.
+
+- CVE-2026-132820 - Fixed a vulnerability in libstrongswan related to the
+  parsing of OIDs for X.509 extensions that can result in an auth bypass.
+
+- CVE-2026-132821 - Fixed a vulnerability in libcharon related to the handling
+  of unprotected IKEv1 INFORMATIONAL messages that can result in a crash on a
+  responder or redirect a client.
+
 - Added support for ML-DSA via the botan, ml, openssl, pkcs11 and wolfssl
   plugins.
 
 - The new compsigs plugin adds support for RFC 10073-style composite keys and
-  signatures by acting as wrapper and en-/decoder around implementations of
+  signatures by acting as a wrapper and en-/decoder around implementations of
   ML-DSA and traditional algorithms.
 
 - Added support for non-NIST curves for ECDSA (e.g. Brainpool).
 
-- Added support for PEM-encoded certificate bundles to the pem plugin.
-  Certificates are extracted from them by charon-nm, swanctl and vici.
+- Added support for PEM-encoded certificate bundles to the pem plugin. They can
+  be loaded by charon-nm (server/CA certs), swanctl, vici and the new
+  `pki --bundle` command.
 
 - Added support for the RFC 4739-based combined certificate and EAP
   authentication to charon-nm.
@@ -19,6 +55,8 @@ strongswan-6.2.0
 - Added basic support for bypass policies to kernel-libipsec on Linux.
 
 - Added support for RFC 7427 signature authentication to charon-tkm.
+
+- 3DES and SHA-1 were removed from the default IKE and ESP proposals.
 
 
 strongswan-6.1.0
