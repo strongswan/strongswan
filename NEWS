@@ -1,3 +1,26 @@
+strongswan-6.2.0
+----------------
+
+- Added support for ML-DSA via the botan, ml, openssl, pkcs11 and wolfssl
+  plugins.
+
+- The new compsigs plugin adds support for RFC 10073-style composite keys and
+  signatures by acting as wrapper and en-/decoder around implementations of
+  ML-DSA and traditional algorithms.
+
+- Added support for non-NIST curves for ECDSA (e.g. Brainpool).
+
+- Added support for PEM-encoded certificate bundles to the pem plugin.
+  Certificates are extracted from them by charon-nm, swanctl and vici.
+
+- Added support for the RFC 4739-based combined certificate and EAP
+  authentication to charon-nm.
+
+- Added basic support for bypass policies to kernel-libipsec on Linux.
+
+- Added support for RFC 7427 signature authentication to charon-tkm.
+
+
 strongswan-6.1.0
 ----------------
 
