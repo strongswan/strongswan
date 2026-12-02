@@ -241,6 +241,16 @@ int main(int argc, char *argv[])
 	/* register NM backend to be loaded with plugins */
 	nm_backend_register();
 
+	/* INT and TERM are handled by sigwaitinfo() in run() so we mask them in
+	 * all threads, including the ones spawned by GLib when the VPN plugin is
+	 * initialized */
+	action.sa_flags = 0;
+	sigemptyset(&action.sa_mask);
+	sigaddset(&action.sa_mask, SIGINT);
+	sigaddset(&action.sa_mask, SIGTERM);
+
+	pthread_sigmask(SIG_SETMASK, &action.sa_mask, NULL);
+
 	/* initialize daemon */
 	if (!charon->initialize(charon,
 			lib->settings->get_str(lib->settings, "charon-nm.load", PLUGINS)))
@@ -256,13 +266,6 @@ int main(int argc, char *argv[])
 		goto deinit;
 	}
 
-	/* add handler for fatal signals,
-	 * INT and TERM are handled by sigwaitinfo() in run() */
-	action.sa_flags = 0;
-	sigemptyset(&action.sa_mask);
-	sigaddset(&action.sa_mask, SIGINT);
-	sigaddset(&action.sa_mask, SIGTERM);
-
 	/* optionally let the external system handle fatal signals */
 #ifndef DISABLE_SIGNAL_HANDLER
 	action.sa_handler = segv_handler;
@@ -273,8 +276,6 @@ int main(int argc, char *argv[])
 
 	action.sa_handler = SIG_IGN;
 	sigaction(SIGPIPE, &action, NULL);
-
-	pthread_sigmask(SIG_SETMASK, &action.sa_mask, NULL);
 
 	/* start daemon (i.e. the threads in the thread-pool) */
 	charon->start(charon);
