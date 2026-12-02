@@ -48,10 +48,11 @@ settings_t *load_swanctl_conf(char *file)
 				 DIRECTORY_SEPARATOR, SWANCTL_CONF);
 	}
 
-	cfg = settings_create(file);
-	if (!cfg)
+	cfg = settings_create(NULL);
+	if (!cfg->load_files(cfg, file, FALSE))
 	{
-		fprintf(stderr, "parsing '%s' failed\n", file);
+		fprintf(stderr, "loading configuration '%s' failed\n", file);
+		cfg->destroy_clear(cfg);
 		return NULL;
 	}
 	free(swanctl_dir);
