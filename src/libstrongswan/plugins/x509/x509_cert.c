@@ -447,15 +447,20 @@ static const asn1Object_t generalNameObjects[] = {
 
 /**
  * Extracts a generalName
+ *
+ * @param blob		ASN.1 encoded generalName
+ * @param level0	parser level of the generalName
+ * @param gn		parsed name, NULL if its type is not supported
+ * @return			FALSE if the generalName is malformed
  */
-static identification_t *parse_generalName(chunk_t blob, int level0)
+static bool parse_generalName(chunk_t blob, int level0, identification_t **gn)
 {
 	asn1_parser_t *parser;
 	chunk_t object;
-	int objectID ;
+	int objectID;
+	bool success = FALSE;
 
-	identification_t *gn = NULL;
-
+	*gn = NULL;
 	parser = asn1_parser_create(generalNameObjects, blob);
 	parser->set_top_level(parser, level0);
 
@@ -493,7 +498,8 @@ static identification_t *parse_generalName(chunk_t blob, int level0)
 						id_type = ID_IPV6_ADDR_SUBNET;
 						break;
 					default:
-						break;
+						DBG1(DBG_ASN, "invalid iPAddress length %zu", object.len);
+						goto end;
 				}
 				break;
 			case GN_OBJ_OTHER_NAME:
@@ -511,15 +517,17 @@ static identification_t *parse_generalName(chunk_t blob, int level0)
 		}
 		if (id_type != ID_ANY)
 		{
-			gn = identification_create_from_encoding(id_type, object);
-			DBG2(DBG_ASN, "  '%Y'", gn);
+			*gn = identification_create_from_encoding(id_type, object);
+			DBG2(DBG_ASN, "  '%Y'", *gn);
+			success = TRUE;
 			goto end;
 		}
 	}
+	success = parser->success(parser);
 
 end:
 	parser->destroy(parser);
-	return gn;
+	return success;
 }
 
 /**
@@ -553,12 +561,18 @@ bool x509_parse_generalNames(chunk_t blob, int level0, bool implicit,
 	{
 		if (objectID == GENERAL_NAMES_GN)
 		{
-			gn = parse_generalName(object, parser->get_level(parser)+1);
-			if (!gn)
+			if (!parse_generalName(object, parser->get_level(parser)+1, &gn))
 			{
 				goto end;
 			}
-			list->insert_last(list, (void *)gn);
+			if (gn)
+			{
+				list->insert_last(list, (void *)gn);
+			}
+			else
+			{
+				DBG2(DBG_ASN, "  ignoring unsupported generalName");
+			}
 		}
 	}
 	success = parser->success(parser);
@@ -670,9 +684,9 @@ static bool parse_authorityInfoAccess(chunk_t blob, int level0,
 							identification_t *id;
 							char *uri;
 
-							id = parse_generalName(object,
-											parser->get_level(parser)+1);
-							if (id == NULL)
+							if (!parse_generalName(object,
+										parser->get_level(parser)+1, &id) ||
+								!id)
 							{
 								/* parsing went wrong - abort */
 								goto end;
@@ -973,16 +987,17 @@ static bool parse_nameConstraints(chunk_t blob, int level0,
 		switch (objectID)
 		{
 			case NAME_CONSTRAINT_PERMITTED:
-				id = parse_generalName(object, parser->get_level(parser) + 1);
-				if (!id)
+				/* an unsupported constraint can't be enforced, so reject it */
+				if (!parse_generalName(object, parser->get_level(parser) + 1,
+									   &id) || !id)
 				{
 					goto end;
 				}
 				this->permitted_names->insert_last(this->permitted_names, id);
 				break;
 			case NAME_CONSTRAINT_EXCLUDED:
-				id = parse_generalName(object, parser->get_level(parser) + 1);
-				if (!id)
+				if (!parse_generalName(object, parser->get_level(parser) + 1,
+									   &id) || !id)
 				{
 					goto end;
 				}
