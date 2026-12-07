@@ -221,9 +221,10 @@ METHOD(pa_tnc_attr_t, process, status_t,
 		this->offset = PTS_FILE_MEAS_SIZE;
 		this->value = reader->peek(reader);
 		reader->destroy(reader);
+
+		this->measurements = pts_file_meas_create(this->request_id);
 	}
 
-	this->measurements = pts_file_meas_create(this->request_id);
 	reader = bio_reader_create(this->value);
 
 	while (this->count)

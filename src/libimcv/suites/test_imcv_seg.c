@@ -17,6 +17,7 @@
 #include "test_suite.h"
 
 #include <imcv.h>
+#include <bio/bio_writer.h>
 #include <pa_tnc/pa_tnc_attr.h>
 #include <seg/seg_env.h>
 #include <seg/seg_contract.h>
@@ -25,7 +26,9 @@
 #include <ita/ita_attr.h>
 #include <ita/ita_attr_command.h>
 #include <ita/ita_attr_dummy.h>
+#include <ita/ita_attr_symlinks.h>
 #include <tcg/seg/tcg_seg_attr_seg_env.h>
+#include <tcg/pts/tcg_pts_attr_file_meas.h>
 
 #include <tncif_pa_subtypes.h>
 
@@ -229,6 +232,98 @@ START_TEST(test_imcv_seg_env_special)
 	/* cleanup */
 	attr->destroy(attr);
 	seg_env->destroy(seg_env);
+}
+END_TEST
+
+/**
+ * ITA symlinks attribute value carrying three symlink entries
+ */
+static chunk_t symlinks_value = chunk_from_chars(
+	0x00, 0x00, 0x00, 0x03,
+	0x00, 0x02, 0x2f, 0x61, 0x00, 0x02, 0x2f, 0x78,
+	0x00, 0x02, 0x2f, 0x62, 0x00, 0x02, 0x2f, 0x79,
+	0x00, 0x02, 0x2f, 0x63, 0x00, 0x02, 0x2f, 0x7a);
+
+/**
+ * TCG file measurement attribute value carrying three measurements
+ */
+static chunk_t file_meas_value = chunk_from_chars(
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+	0x00, 0x07, 0x00, 0x04,
+	0xaa, 0xbb, 0xcc, 0xdd, 0x00, 0x01, 0x61,
+	0xaa, 0xbb, 0xcc, 0xde, 0x00, 0x01, 0x62,
+	0xaa, 0xbb, 0xcc, 0xdf, 0x00, 0x01, 0x63);
+
+/**
+ * Prepend a PA-TNC attribute header to an attribute value
+ */
+static chunk_t build_base_attr(pen_t vendor_id, uint32_t type, chunk_t value)
+{
+	bio_writer_t *writer;
+	chunk_t attr;
+
+	writer = bio_writer_create(PA_TNC_ATTR_HEADER_SIZE + value.len);
+	writer->write_uint8 (writer, PA_TNC_ATTR_FLAG_NONE);
+	writer->write_uint24(writer, vendor_id);
+	writer->write_uint32(writer, type);
+	writer->write_uint32(writer, PA_TNC_ATTR_HEADER_SIZE + value.len);
+	writer->write_data  (writer, value);
+	attr = chunk_clone(writer->get_buf(writer));
+	writer->destroy(writer);
+
+	return attr;
+}
+
+START_TEST(test_imcv_seg_env_reassembly)
+{
+	pa_tnc_attr_t *base_attr, *error;
+	ita_attr_symlinks_t *symlinks_attr;
+	tcg_pts_attr_file_meas_t *meas_attr;
+	pts_symlinks_t *symlinks;
+	pts_file_meas_t *measurements;
+	seg_env_t *seg_env;
+	chunk_t attr;
+	uint32_t max_seg_size = 20;
+
+	libimcv_init(FALSE);
+
+	/* split the symlinks attribute right after the first symlink entry */
+	attr = build_base_attr(PEN_ITA, ITA_ATTR_SYMLINKS, symlinks_value);
+	seg_env = seg_env_create_from_data(id, chunk_create(attr.ptr, 24),
+									   max_seg_size, &error);
+	ck_assert(seg_env && error == NULL);
+	ck_assert(seg_env->get_base_attr(seg_env) == NULL);
+	ck_assert(seg_env->add_segment(seg_env, chunk_skip(attr, 24), &error));
+	ck_assert(error == NULL);
+
+	base_attr = seg_env->get_base_attr(seg_env);
+	ck_assert(base_attr);
+	symlinks_attr = (ita_attr_symlinks_t*)base_attr;
+	symlinks = symlinks_attr->get_symlinks(symlinks_attr);
+	ck_assert_int_eq(symlinks->get_count(symlinks), 3);
+	base_attr->destroy(base_attr);
+	seg_env->destroy(seg_env);
+	chunk_free(&attr);
+
+	/* split the measurement attribute right after the first measurement */
+	attr = build_base_attr(PEN_TCG, TCG_PTS_FILE_MEAS, file_meas_value);
+	seg_env = seg_env_create_from_data(id, chunk_create(attr.ptr, 31),
+									   max_seg_size, &error);
+	ck_assert(seg_env && error == NULL);
+	ck_assert(seg_env->get_base_attr(seg_env) == NULL);
+	ck_assert(seg_env->add_segment(seg_env, chunk_skip(attr, 31), &error));
+	ck_assert(error == NULL);
+
+	base_attr = seg_env->get_base_attr(seg_env);
+	ck_assert(base_attr);
+	meas_attr = (tcg_pts_attr_file_meas_t*)base_attr;
+	measurements = meas_attr->get_measurements(meas_attr);
+	ck_assert_int_eq(measurements->get_file_count(measurements), 3);
+	base_attr->destroy(base_attr);
+	seg_env->destroy(seg_env);
+	chunk_free(&attr);
+
+	libimcv_deinit();
 }
 END_TEST
 
@@ -713,6 +808,10 @@ Suite *imcv_seg_suite_create()
 
 	tc = tcase_create("env_special");
 	tcase_add_test(tc, test_imcv_seg_env_special);
+	suite_add_tcase(s, tc);
+
+	tc = tcase_create("env_reassembly");
+	tcase_add_test(tc, test_imcv_seg_env_reassembly);
 	suite_add_tcase(s, tc);
 
 	tc = tcase_create("env_invalid");
