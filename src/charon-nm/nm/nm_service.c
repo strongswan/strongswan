@@ -1496,6 +1496,8 @@ NMStrongswanPlugin *nm_strongswan_plugin_new(nm_creds_t *creds,
 					&error,
 					NM_VPN_SERVICE_PLUGIN_DBUS_SERVICE_NAME,
 					bus_name ?: NM_DBUS_SERVICE_STRONGSWAN,
+					NM_VPN_SERVICE_PLUGIN_DBUS_WATCH_PEER,
+					bus_name != NULL,
 					NULL);
 
 	if (plugin)
