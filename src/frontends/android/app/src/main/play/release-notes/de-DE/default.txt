@@ -1,13 +1,6 @@
-# 2.6.3 #
+# 2.7.0 #
 
-- Verbessert das Verhalten bei Wechseln zwischen verschiedenen Netzwerken
-
-# 2.6.2 #
-
-- Fixt randlose Anzeige von Settings und App-Auswahl
-
-# 2.6.1 #
-
-- Aktualisiert OpenSSL, um ML-KEM zu unterstützen (muss explizit in Proposal konfiguriert werden)
-- Behebt eine Schwachstelle im eap-mschapv2 Plugin
-- Korrigiert den Dateinamen beim Log-Export
+- Unterstützt die Verifikation von Zertifikaten mit ML-DSA- oder Komposit-Schlüsseln
+- Fixt Revokationsprüfung mit CRLs, die eine issuingDistributionPoint Erweiterung enthalten
+- Behebt die Schwachstellen CVE-2026-132811, CVE-2026-132812 und CVE-2026-132820
+- Entfernt 3DES und SHA-1 aus den Standard-Proposals für IKE und ESP

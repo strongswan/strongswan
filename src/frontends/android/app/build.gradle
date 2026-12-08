@@ -9,8 +9,8 @@ android {
         minSdkVersion 23
         targetSdkVersion 36
 
-        versionCode 100
-        versionName "2.6.3"
+        versionCode 101
+        versionName "2.7.0"
 
         externalNativeBuild {
             ndkBuild {
