@@ -159,70 +159,70 @@ static bool query_equals(query_t *this, query_t *other)
  */
 static void *resolve_hosts(private_host_resolver_t *this)
 {
-        struct addrinfo hints, *result;
-        query_t *query;
-        int error;
-        bool old, timed_out;
+	struct addrinfo hints, *result;
+	query_t *query;
+	int error;
+	bool old, timed_out;
 
-        /* default resolver threads to non-cancellable */
-        thread_cancelability(FALSE);
+	/* default resolver threads to non-cancellable */
+	thread_cancelability(FALSE);
 
-        while (TRUE)
-        {
-                timed_out = FALSE;
-                this->mutex->lock(this->mutex);
-                while (this->queue->remove_first(this->queue,
-                                                                                (void**)&query) != SUCCESS)
-                {
-                        if (this->disabled)
-                        {
-                                this->mutex->unlock(this->mutex);
-                                return NULL;
-                        }
-                        if (timed_out && (this->threads > this->min_threads))
-                        {       /* terminate this thread by detaching it */
-                                thread_t *thread = thread_current();
+	while (TRUE)
+	{
+		timed_out = FALSE;
+		this->mutex->lock(this->mutex);
+		while (this->queue->remove_first(this->queue,
+										(void**)&query) != SUCCESS)
+		{
+			if (this->disabled)
+			{
+				this->mutex->unlock(this->mutex);
+				return NULL;
+			}
+			if (timed_out && (this->threads > this->min_threads))
+			{	/* terminate this thread by detaching it */
+				thread_t *thread = thread_current();
 
-                                this->threads--;
-                                this->pool->remove(this->pool, thread, NULL);
-                                this->mutex->unlock(this->mutex);
-                                thread->detach(thread);
-                                return NULL;
-                        }
-                        timed_out = this->new_query->timed_wait(this->new_query,
-                                                                        this->mutex, NEW_QUERY_WAIT_TIMEOUT * 1000);
-                }
-                this->busy_threads++;
-                this->mutex->unlock(this->mutex);
+				this->threads--;
+				this->pool->remove(this->pool, thread, NULL);
+				this->mutex->unlock(this->mutex);
+				thread->detach(thread);
+				return NULL;
+			}
+			timed_out = this->new_query->timed_wait(this->new_query,
+									this->mutex, NEW_QUERY_WAIT_TIMEOUT * 1000);
+		}
+		this->busy_threads++;
+		this->mutex->unlock(this->mutex);
 
-                memset(&hints, 0, sizeof(hints));
-                hints.ai_family = query->family;
-                hints.ai_socktype = SOCK_DGRAM;
+		memset(&hints, 0, sizeof(hints));
+		hints.ai_family = query->family;
+		hints.ai_socktype = SOCK_DGRAM;
 
-                thread_cleanup_push((thread_cleanup_t)query_signal_and_destroy, query);
-                old = thread_cancelability(TRUE);
-                error = getaddrinfo(query->name, NULL, &hints, &result);
-                thread_cancelability(old);
-                thread_cleanup_pop(FALSE);
+		thread_cleanup_push((thread_cleanup_t)query_signal_and_destroy, query);
+		old = thread_cancelability(TRUE);
+		error = getaddrinfo(query->name, NULL, &hints, &result);
+		thread_cancelability(old);
+		thread_cleanup_pop(FALSE);
 
-                this->mutex->lock(this->mutex);
-                this->busy_threads--;
-                if (error != 0)
-                {
-                        DBG1(DBG_LIB, "resolving '%s' failed: %s", query->name,
-                                 gai_strerror(error));
-                }
-                else
-                {       /* result is a linked list, but we use only the first address */
-                        query->result = host_create_from_sockaddr(result->ai_addr);
-                        freeaddrinfo(result);
-                }
-                this->queries->remove(this->queries, query);
-                query->done->broadcast(query->done);
-                this->mutex->unlock(this->mutex);
-                query_destroy(query);
-        }
-        return NULL;
+		this->mutex->lock(this->mutex);
+		this->busy_threads--;
+		if (error != 0)
+		{
+			DBG1(DBG_LIB, "resolving '%s' failed: %s", query->name,
+				 gai_strerror(error));
+		}
+		else
+		{	/* result is a linked list, but we use only the first address */
+			query->result = host_create_from_sockaddr(result->ai_addr);
+			freeaddrinfo(result);
+		}
+		this->queries->remove(this->queries, query);
+		query->done->broadcast(query->done);
+		this->mutex->unlock(this->mutex);
+		query_destroy(query);
+	}
+	return NULL;
 }
 
 METHOD(host_resolver_t, resolve, host_t*,
