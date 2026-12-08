@@ -169,6 +169,7 @@ static void *resolve_hosts(private_host_resolver_t *this)
 
 	while (TRUE)
 	{
+		timed_out = FALSE;
 		this->mutex->lock(this->mutex);
 		while (this->queue->remove_first(this->queue,
 										(void**)&query) != SUCCESS)
@@ -178,14 +179,9 @@ static void *resolve_hosts(private_host_resolver_t *this)
 				this->mutex->unlock(this->mutex);
 				return NULL;
 			}
-			timed_out = this->new_query->timed_wait(this->new_query,
-									this->mutex, NEW_QUERY_WAIT_TIMEOUT * 1000);
-			if (this->disabled)
-			{
-				this->mutex->unlock(this->mutex);
-				return NULL;
-			}
-			else if (timed_out && (this->threads > this->min_threads))
+			/* check the previous wait's result only after checking the queue
+			 * above, as the timeout can race with a thread queuing a query */
+			if (timed_out && (this->threads > this->min_threads))
 			{	/* terminate this thread by detaching it */
 				thread_t *thread = thread_current();
 
@@ -195,6 +191,8 @@ static void *resolve_hosts(private_host_resolver_t *this)
 				thread->detach(thread);
 				return NULL;
 			}
+			timed_out = this->new_query->timed_wait(this->new_query,
+									this->mutex, NEW_QUERY_WAIT_TIMEOUT * 1000);
 		}
 		this->busy_threads++;
 		this->mutex->unlock(this->mutex);
