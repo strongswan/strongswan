@@ -18,6 +18,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <errno.h>
+#include <getopt.h>
 
 #include <daemon.h>
 
@@ -151,6 +152,7 @@ int main(int argc, char *argv[])
 {
 	struct sigaction action;
 	int status = SS_RC_INITIALIZATION_FAILED;
+	const char *bus_name = NULL;
 
 	/* logging for library during initialization, as we have no bus yet */
 	dbg = dbg_syslog;
@@ -183,6 +185,26 @@ int main(int argc, char *argv[])
 	{
 		dbg_syslog(DBG_DMN, 1, "invalid uid/gid - aborting charon-nm");
 		goto deinit;
+	}
+
+	/* handle arguments */
+	for (;;)
+	{
+		struct option long_opts[] = {
+			{ "bus-name", required_argument, NULL, 'b' },
+			{ 0,0,0,0 }
+		};
+		switch (getopt_long(argc, argv, "", long_opts, NULL))
+		{
+			case EOF:
+				break;
+			case 'b':
+				bus_name = optarg;
+				continue;
+			default:
+				continue;
+		}
+		break;
 	}
 
 	/* make sure we log to the DAEMON facility by default */
@@ -239,7 +261,7 @@ int main(int argc, char *argv[])
 	}
 
 	/* register NM backend to be loaded with plugins */
-	nm_backend_register();
+	nm_backend_register(bus_name);
 
 	/* INT and TERM are handled by sigwaitinfo() in run() so we mask them in
 	 * all threads, including the ones spawned by GLib when the VPN plugin is
