@@ -225,7 +225,7 @@ METHOD(mem_cred_t, add_crl, bool,
 					found = TRUE;
 				}
 			}
-			if (found)
+			if (found && crl_same_scope(crl, crl_c))
 			{
 				/* we keep at most one delta CRL for each base CRL */
 				if (crl->is_delta_crl(crl, &base))

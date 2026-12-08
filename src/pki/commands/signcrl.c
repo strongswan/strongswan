@@ -81,13 +81,13 @@ static int read_serial(char *file, char *buf, int buflen)
 	x509_t *x509;
 	chunk_t serial;
 
-	x509 = lib->creds->create(lib->creds, CRED_CERTIFICATE, CERT_X509,
+	cert = lib->creds->create(lib->creds, CRED_CERTIFICATE, CERT_X509,
 							  BUILD_FROM_FILE, file, BUILD_END);
-	cert = &x509->interface;
 	if (!cert)
 	{
 		return -1;
 	}
+	x509 = (x509_t*)cert;
 	serial = x509->get_serial(x509);
 	if (serial.len == 0 || serial.len > buflen)
 	{
@@ -97,6 +97,41 @@ static int read_serial(char *file, char *buf, int buflen)
 	memcpy(buf, serial.ptr, serial.len);
 	cert->destroy(cert);
 	return serial.len;
+}
+
+/**
+ * Map for CRLReason
+ */
+static struct {
+	const char *name;
+	crl_reason_t reason;
+} reason_names[] = {
+	{ "key-compromise",			CRL_REASON_KEY_COMPROMISE, },
+	{ "ca-compromise",			CRL_REASON_CA_COMPROMISE, },
+	{ "affiliation-changed",	CRL_REASON_AFFILIATION_CHANGED, },
+	{ "superseded",				CRL_REASON_SUPERSEDED, },
+	{ "cessation-of-operation",	CRL_REASON_CESSATION_OF_OPERATION, },
+	{ "certificate-hold",		CRL_REASON_CERTIFICATE_HOLD, },
+	{ "privilege-withdrawn",	CRL_REASON_PRIVILEGE_WITHDRAWN, },
+	{ "aa-compromise",			CRL_REASON_AA_COMPROMISE, },
+};
+
+/**
+ * Parse a revocation reason name
+ */
+static bool parse_reason(char *arg, crl_reason_t *reason)
+{
+	int i;
+
+	for (i = 0; i < countof(reason_names); i++)
+	{
+		if (streq(arg, reason_names[i].name))
+		{
+			*reason = reason_names[i].reason;
+			return TRUE;
+		}
+	}
+	return FALSE;
 }
 
 /**
@@ -123,6 +158,7 @@ static int sign_crl()
 	linked_list_t *list, *cdps;
 	enumerator_t *enumerator, *lastenum = NULL;
 	x509_cdp_t *cdp;
+	crl_idp_t *idp = NULL;
 	chunk_t crl_serial = chunk_empty, baseCrlNumber = chunk_empty;
 	chunk_t critical_extension_oid = chunk_empty;
 	chunk_t encoding = chunk_empty;
@@ -221,32 +257,44 @@ static int sign_crl()
 				);
 				cdps->insert_last(cdps, cdp);
 				continue;
-			case 'r':
-				if (streq(arg, "key-compromise"))
+			case 'i':
+				if (!idp)
 				{
-					reason = CRL_REASON_KEY_COMPROMISE;
+					INIT(idp);
 				}
-				else if (streq(arg, "ca-compromise"))
+				array_insert_create(&idp->uris, ARRAY_TAIL, strdup(arg));
+				continue;
+			case 'C':
+			{
+				int certs = 0;
+
+				if (strcaseeq(arg, "ee"))
 				{
-					reason = CRL_REASON_CA_COMPROMISE;
+					certs = CRL_IDP_ONLY_USER_CERTS;
 				}
-				else if (streq(arg, "affiliation-changed"))
+				else if (strcaseeq(arg, "ca"))
 				{
-					reason = CRL_REASON_AFFILIATION_CHANGED;
-				}
-				else if (streq(arg, "superseded"))
-				{
-					reason = CRL_REASON_SUPERSEDED;
-				}
-				else if (streq(arg, "cessation-of-operation"))
-				{
-					reason = CRL_REASON_CESSATION_OF_OPERATION;
-				}
-				else if (streq(arg, "certificate-hold"))
-				{
-					reason = CRL_REASON_CERTIFICATE_HOLD;
+					certs = CRL_IDP_ONLY_CA_CERTS;
 				}
 				else
+				{
+					error = "invalid certificate scope";
+					goto usage;
+				}
+				if (!idp)
+				{
+					INIT(idp);
+				}
+				else if (idp->only_certs)
+				{
+					error = "multiple certificate scopes";
+					goto usage;
+				}
+				idp->only_certs = certs;
+				continue;
+			}
+			case 'r':
+				if (!parse_reason(arg, &reason))
 				{
 					error = "invalid revocation reason";
 					goto usage;
@@ -353,6 +401,9 @@ static int sign_crl()
 		}
 		baseCrlNumber = chunk_clone(lastcrl->get_serial(lastcrl));
 		crl_serial = baseCrlNumber;
+		/* the IDP extension in a delta CRL has to match that of the base CRL */
+		crl_idp_destroy(idp);
+		idp = crl_idp_clone(lastcrl->get_issuingDistributionPoint(lastcrl));
 		DESTROY_IF((certificate_t*)lastcrl);
 		lastcrl = NULL;
 	}
@@ -367,6 +418,12 @@ static int sign_crl()
 			goto error;
 		}
 		crl_serial = lastcrl->get_serial(lastcrl);
+		/* use the IDP of the previous CRL if not already set or cloned from
+		 * the base (might be omitted/NULL there) */
+		if (!idp && !basecrl)
+		{
+			idp = crl_idp_clone(lastcrl->get_issuingDistributionPoint(lastcrl));
+		}
 		lastenum = lastcrl->create_enumerator(lastcrl);
 	}
 	else
@@ -402,6 +459,7 @@ static int sign_crl()
 			BUILD_REVOKED_ENUMERATOR, enumerator,
 			BUILD_REVOKED_ENUMERATOR, lastenum, BUILD_SIGNATURE_SCHEME, scheme,
 			BUILD_CRL_DISTRIBUTION_POINTS, cdps, BUILD_BASE_CRL, baseCrlNumber,
+			BUILD_ISSUING_DISTRIBUTION_POINT, idp,
 			BUILD_CRITICAL_EXTENSION, critical_extension_oid,
 			BUILD_END);
 	enumerator->destroy(enumerator);
@@ -437,6 +495,7 @@ error:
 	free(crl_serial.ptr);
 	list->destroy_function(list, (void*)revoked_destroy);
 	cdps->destroy_function(cdps, (void*)x509_cdp_destroy);
+	crl_idp_destroy(idp);
 	if (error)
 	{
 		fprintf(stderr, "%s\n", error);
@@ -447,6 +506,7 @@ error:
 usage:
 	list->destroy_function(list, (void*)revoked_destroy);
 	cdps->destroy_function(cdps, (void*)x509_cdp_destroy);
+	crl_idp_destroy(idp);
 	free(critical_extension_oid.ptr);
 	return command_usage(error);
 }
@@ -461,8 +521,10 @@ static void __attribute__ ((constructor))reg()
 		"issue a CRL using a CA certificate and key",
 		{"--cacert file --cakey file|--cakeyid hex [--lifetime days]",
 		 "[--lastcrl crl] [--basecrl crl] [--crluri uri]+",
+		 "[--idp-uri uri]* [--only-certs ee|ca]",
 		 "[[--reason key-compromise|ca-compromise|affiliation-changed|",
-		 "           superseded|cessation-of-operation|certificate-hold]",
+		 "           superseded|cessation-of-operation|certificate-hold|",
+		 "           privilege-withdrawn|aa-compromise]",
 		 " [--date timestamp] --cert file|--serial hex]*",
 		 "[--digest md5|sha1|sha224|sha256|sha384|sha512|sha3_224|sha3_256|sha3_384|sha3_512]",
 		 "[--rsa-padding pkcs1|pss] [--critical oid]",
@@ -479,6 +541,8 @@ static void __attribute__ ((constructor))reg()
 			{"lastcrl",		'a', 1, "CRL of lastUpdate to copy revocations from"},
 			{"basecrl",		'b', 1, "base CRL to create a delta CRL for"},
 			{"crluri",		'u', 1, "freshest delta CRL URI to include"},
+			{"idp-uri",		'i', 1, "URI of the issuing distribution point"},
+			{"only-certs",	'C', 1, "CRL only covers end entity or CA certificates"},
 			{"cert",		'z', 1, "certificate file to revoke"},
 			{"serial",		's', 1, "hex encoded certificate serial number to revoke"},
 			{"reason",		'r', 1, "reason for certificate revocation"},

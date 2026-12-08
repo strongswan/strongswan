@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2014-2017 Tobias Brunner
+ * Copyright (C) 2014-2026 Tobias Brunner
  * Copyright (C) 2008-2009 Martin Willi
  * Copyright (C) 2017-2022 Andreas Steffen
  *
@@ -112,6 +112,11 @@ struct private_x509_crl_t {
 	signature_params_t *scheme;
 
 	/**
+	 * Issuing Distribution Point (IDP) extension
+	 */
+	crl_idp_t *idp;
+
+	/**
 	 * Signature
 	 */
 	chunk_t signature;
@@ -142,7 +147,17 @@ extern bool x509_parse_crlDistributionPoints(chunk_t blob, int level0,
 /**
  * from x509_cert
  */
+extern crl_idp_t *x509_parse_issuingDistributionPoint(chunk_t blob, int level0);
+
+/**
+ * from x509_cert
+ */
 extern chunk_t x509_build_crlDistributionPoints(linked_list_t *list, int extn);
+
+/**
+ * from x509_cert
+ */
+extern chunk_t x509_build_issuingDistributionPoint(const crl_idp_t *idp);
 
 /**
   * ASN.1 definition of an X.509 certificate revocation list
@@ -315,6 +330,20 @@ static bool parse(private_x509_crl_t *this)
 						}
 						this->baseCrlNumber = object;
 						break;
+					case OID_ISSUING_DIST_POINT:
+					{
+						crl_idp_t *idp;
+
+						idp = x509_parse_issuingDistributionPoint(object,
+																  level);
+						if (!idp)
+						{
+							goto end;
+						}
+						crl_idp_destroy(this->idp);
+						this->idp = idp;
+						break;
+					}
 					default:
 						if (critical && lib->settings->get_bool(lib->settings,
 							"%s.x509.enforce_critical", TRUE, lib->ns))
@@ -397,6 +426,12 @@ METHOD(crl_t, get_authKeyIdentifier, chunk_t,
 	private_x509_crl_t *this)
 {
 	return this->authKeyIdentifier;
+}
+
+METHOD(crl_t, get_issuingDistributionPoint, const crl_idp_t*,
+	private_x509_crl_t *this)
+{
+	return this->idp;
 }
 
 METHOD(crl_t, is_delta_crl, bool,
@@ -584,6 +619,7 @@ METHOD(certificate_t, destroy, void,
 		this->crl_uris->destroy_function(this->crl_uris,
 										 (void*)x509_cdp_destroy);
 		signature_params_destroy(this->scheme);
+		crl_idp_destroy(this->idp);
 		DESTROY_IF(this->issuer);
 		free(this->authKeyIdentifier.ptr);
 		free(this->encoding.ptr);
@@ -625,6 +661,7 @@ static private_x509_crl_t* create_empty(void)
 				},
 				.get_serial = _get_serial,
 				.get_authKeyIdentifier = _get_authKeyIdentifier,
+				.get_issuingDistributionPoint = _get_issuingDistributionPoint,
 				.is_delta_crl = _is_delta_crl,
 				.create_delta_crl_uri_enumerator = _create_delta_crl_uri_enumerator,
 				.create_enumerator = _create_enumerator,
@@ -702,6 +739,7 @@ static bool generate(private_x509_crl_t *this, certificate_t *cert,
 	chunk_t extensions = chunk_empty, certList = chunk_empty, serial;
 	chunk_t crlDistributionPoints = chunk_empty, baseCrlNumber = chunk_empty;
 	chunk_t sig_scheme = chunk_empty, criticalExtension = chunk_empty;
+	chunk_t issuingDistributionPoint = chunk_empty;
 	enumerator_t *enumerator;
 	crl_reason_t reason;
 	time_t date;
@@ -757,6 +795,8 @@ static bool generate(private_x509_crl_t *this, certificate_t *cert,
 	crlDistributionPoints = x509_build_crlDistributionPoints(this->crl_uris,
 															 OID_FRESHEST_CRL);
 
+	issuingDistributionPoint = x509_build_issuingDistributionPoint(this->idp);
+
 	if (this->baseCrlNumber.len)
 	{
 		baseCrlNumber =  asn1_wrap(ASN1_SEQUENCE, "mmm",
@@ -776,7 +816,7 @@ static bool generate(private_x509_crl_t *this, certificate_t *cert,
 	}
 
 	extensions = asn1_wrap(ASN1_CONTEXT_C_0, "m",
-					asn1_wrap(ASN1_SEQUENCE, "mmmmm",
+					asn1_wrap(ASN1_SEQUENCE, "mmmmmm",
 						asn1_wrap(ASN1_SEQUENCE, "mm",
 							asn1_build_known_oid(OID_AUTHORITY_KEY_ID),
 							asn1_wrap(ASN1_OCTET_STRING, "m",
@@ -787,8 +827,8 @@ static bool generate(private_x509_crl_t *this, certificate_t *cert,
 							asn1_build_known_oid(OID_CRL_NUMBER),
 							asn1_wrap(ASN1_OCTET_STRING, "m",
 								asn1_integer("c", this->crlNumber))),
-						crlDistributionPoints, baseCrlNumber,
-						criticalExtension));
+						crlDistributionPoints, issuingDistributionPoint,
+						baseCrlNumber, criticalExtension));
 
 	this->tbsCertList = asn1_wrap(ASN1_SEQUENCE, "cccmmmm",
 							ASN1_INTEGER_1,
@@ -881,6 +921,9 @@ x509_crl_t *x509_crl_gen(certificate_type_t type, va_list args)
 			}
 			case BUILD_CRITICAL_EXTENSION:
 				crl->critical_extension_oid = chunk_clone(va_arg(args, chunk_t));
+				continue;
+			case BUILD_ISSUING_DISTRIBUTION_POINT:
+				crl->idp = crl_idp_clone(va_arg(args, crl_idp_t*));
 				continue;
 			case BUILD_END:
 				break;

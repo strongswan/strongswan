@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017 Tobias Brunner
+ * Copyright (C) 2017-2026 Tobias Brunner
  * Copyright (C) 2010 Martin Willi
  * Copyright (C) 2022 Andreas Steffen
  *
@@ -37,6 +37,9 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
+
+#define _GNU_SOURCE /* for asprintf() */
+#include <stdio.h>
 
 #include "openssl_crl.h"
 #include "openssl_util.h"
@@ -129,6 +132,11 @@ struct private_openssl_crl_t {
 	signature_params_t *scheme;
 
 	/**
+	 * Issuing Distribution Point (IDP) extension
+	 */
+	crl_idp_t *idp;
+
+	/**
 	 * References to this CRL
 	 */
 	refcount_t ref;
@@ -164,6 +172,7 @@ typedef struct {
  */
 bool openssl_parse_crlDistributionPoints(X509_EXTENSION *ext,
 										 linked_list_t *list);
+bool openssl_parse_generalNames(GENERAL_NAMES *names, linked_list_t *list);
 
 METHOD(enumerator_t, crl_enumerate, bool,
 	crl_enumerator_t *this, va_list args)
@@ -263,6 +272,12 @@ METHOD(crl_t, get_authKeyIdentifier, chunk_t,
 	private_openssl_crl_t *this)
 {
 	return this->authKeyIdentifier;
+}
+
+METHOD(crl_t, get_issuingDistributionPoint, const crl_idp_t*,
+	private_openssl_crl_t *this)
+{
+	return this->idp;
 }
 
 METHOD(certificate_t, get_type, certificate_type_t,
@@ -432,6 +447,7 @@ METHOD(certificate_t, destroy, void,
 		this->crl_uris->destroy_function(this->crl_uris,
 										 (void*)x509_cdp_destroy);
 		DESTROY_IF(this->issuer);
+		crl_idp_destroy(this->idp);
 		free(this->authKeyIdentifier.ptr);
 		free(this->base.ptr);
 		free(this->serial.ptr);
@@ -466,6 +482,7 @@ static private_openssl_crl_t *create_empty()
 				},
 				.get_serial = _get_serial,
 				.get_authKeyIdentifier = _get_authKeyIdentifier,
+				.get_issuingDistributionPoint = _get_issuingDistributionPoint,
 				.is_delta_crl = _is_delta_crl,
 				.create_delta_crl_uri_enumerator = _create_delta_crl_uri_enumerator,
 				.create_enumerator = _create_enumerator,
@@ -517,6 +534,107 @@ static bool parse_integer_ext(X509_EXTENSION *ext, chunk_t *out)
 }
 
 /**
+ * Parse the issuingDistributionPoint (IDP) extension
+ */
+static bool parse_idp_ext(private_openssl_crl_t *this, X509_EXTENSION *ext)
+{
+	ISSUING_DIST_POINT *idpd;
+	bool success = FALSE;
+
+	idpd = X509V3_EXT_d2i(ext);
+	if (!idpd)
+	{
+		return FALSE;
+	}
+
+	crl_idp_destroy(this->idp);
+	INIT(this->idp);
+
+	if (idpd->onlyuser)
+	{
+		this->idp->only_certs = CRL_IDP_ONLY_USER_CERTS;
+	}
+	if (idpd->onlyCA)
+	{
+		if (this->idp->only_certs)
+		{
+			goto error;
+		}
+		this->idp->only_certs = CRL_IDP_ONLY_CA_CERTS;
+	}
+	if (idpd->onlyattr)
+	{
+		if (this->idp->only_certs)
+		{
+			goto error;
+		}
+		this->idp->only_certs = CRL_IDP_ONLY_ATTR_CERTS;
+	}
+	if (idpd->indirectCRL)
+	{
+		this->idp->indirect = TRUE;
+	}
+	if (idpd->distpoint)
+	{
+		enumerator_t *enumerator;
+		linked_list_t *uris;
+		identification_t *id;
+		char *uri;
+		int len;
+
+		if (idpd->distpoint->type == 0 && idpd->distpoint->name.fullname)
+		{
+			uris = linked_list_create();
+			if (!openssl_parse_generalNames(idpd->distpoint->name.fullname,
+											uris))
+			{
+				uris->destroy_offset(uris, offsetof(identification_t, destroy));
+				goto error;
+			}
+			enumerator = uris->create_enumerator(uris);
+			while (enumerator->enumerate(enumerator, &id))
+			{
+				len = asprintf(&uri, "%Y", id);
+				if (len > 0)
+				{
+					array_insert_create(&this->idp->uris, ARRAY_TAIL, uri);
+				}
+				else if (!len)
+				{
+					free(uri);
+				}
+			}
+			enumerator->destroy(enumerator);
+			uris->destroy_offset(uris, offsetof(identification_t, destroy));
+		}
+		else
+		{
+			DBG1(DBG_ASN, "issuingDistributionPoint extension containing "
+				 "nameRelativeToCRLIssuer not supported");
+			goto error;
+		}
+	}
+	if (idpd->onlysomereasons)
+	{
+		DBG1(DBG_ASN, "issuingDistributionPoint extension containing "
+			 "onlySomeReasons not supported");
+		goto error;
+	}
+	success = !crl_idp_is_empty(this->idp);
+
+	if (success)
+	{	/* store the raw encoding for exact scope matching */
+		this->idp->encoding = chunk_clone(
+								openssl_asn1_str2chunk(
+									X509_EXTENSION_get_data(ext)));
+	}
+
+error:
+	ISSUING_DIST_POINT_free(idpd);
+	return success;
+}
+
+/**
  * Parse X509 CRL extensions
  */
 static bool parse_extensions(private_openssl_crl_t *this)
@@ -547,6 +665,9 @@ static bool parse_extensions(private_openssl_crl_t *this)
 					break;
 				case NID_freshest_crl:
 					ok = openssl_parse_crlDistributionPoints(ext, this->crl_uris);
+					break;
+				case NID_issuing_distribution_point:
+					ok = parse_idp_ext(this, ext);
 					break;
 				default:
 					ok = X509_EXTENSION_get_critical(ext) == 0 ||

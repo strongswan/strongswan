@@ -6,7 +6,7 @@ include $(CLEAR_VARS)
 strongswan_USE_BYOD := true
 
 strongswan_CHARON_PLUGINS := android-log socket-default openssl nonce \
-	pkcs1 pem x509 xcbc kdf revocation \
+	pkcs1 pem x509 xcbc kdf revocation compsigs \
 	eap-identity eap-mschapv2 eap-md5 eap-gtc eap-tls
 
 ifneq ($(strongswan_USE_BYOD),)

@@ -74,12 +74,6 @@ typedef struct {
 	cert_validation_t valid;
 
 	/**
-	 * Verdict of the base CRL when checking delta CRLs against it.  Use
-	 * VALIDATION_SKIPPED if no delta/base CRL is involved.
-	 */
-	cert_validation_t base_valid;
-
-	/**
 	 * Whether the verdict is based on stale CRL/OCSP information.
 	 */
 	bool stale;
@@ -91,7 +85,7 @@ typedef struct {
  */
 static inline validation_state_t init_state(cert_validation_t valid, bool stale)
 {
-	return (validation_state_t){ valid, VALIDATION_SKIPPED, stale };
+	return (validation_state_t){ valid, stale };
 }
 
 /**
@@ -99,8 +93,9 @@ static inline validation_state_t init_state(cert_validation_t valid, bool stale)
  * OCSP responses have to be fetched).  However, unless the certificate is
  * revoked, all local CRLs/OCSP responses have to be checked to avoid that the
  * latest result is not overshadowed by a still valid cached CRL/OCSP response.
+ * For CRLs this has to be done for each scope.
  */
-static bool is_state_final(validation_state_t *state)
+static bool is_state_final(const validation_state_t *state)
 {
 	return state->valid == VALIDATION_REVOKED ||
 			(!state->stale && (state->valid == VALIDATION_GOOD ||
@@ -470,183 +465,676 @@ static bool is_crl_not_valid_yet(certificate_t *crl, time_t now)
 }
 
 /**
- * Get the better of two CRLs, and check for usable CRL info
+ * Check if a CRL is usable (correctly signed and not dated in the future)
  */
-static certificate_t *get_better_crl(certificate_t *cand, certificate_t *best,
-					x509_t *subject, validation_state_t *state,
-					bool cache, crl_t *base)
+static bool crl_usable(certificate_t *crl, time_t now)
+{
+	/* check CRL signature */
+	if (!verify_crl(crl))
+	{
+		DBG1(DBG_CFG, "crl verification failed");
+		return FALSE;
+	}
+	return !is_crl_not_valid_yet(crl, now);
+}
+
+/**
+ * A distribution point (URI) and the issuers it applies to.  Does not store
+ * cloned objects but references existing objects.
+ */
+typedef struct {
+
+	/**
+	 * Distribution point URI
+	 */
+	char *uri;
+
+	/**
+	 * List of Issuers for which URI applies (identification_t*).
+	 */
+	array_t *issuers;
+
+} crl_dp_t;
+
+/**
+ * Destroy a CRL distribution point.
+ */
+CALLBACK(crl_dp_destroy, void,
+	crl_dp_t *dp, int idx, void *unused)
+{
+	array_destroy(dp->issuers);
+	free(dp);
+}
+
+/**
+ * Add the given issuer identity to the array if not present yet and return the
+ * existing or added entry.
+ */
+static identification_t *add_issuer(array_t *issuers, identification_t *id)
+{
+	identification_t *current;
+	int i;
+
+	for (i = 0; i < array_count(issuers); i++)
+	{
+		array_get(issuers, i, &current);
+		if (id->equals(id, current))
+		{
+			return current;
+		}
+	}
+	array_insert(issuers, ARRAY_TAIL, id);
+	return id;
+}
+
+/**
+ * Find or create the distribution point entry for the given URI.
+ */
+static crl_dp_t *get_crl_dp(array_t *dps, char *uri)
+{
+	crl_dp_t *dp;
+	int i;
+
+	for (i = 0; i < array_count(dps); i++)
+	{
+		array_get(dps, i, &dp);
+		if (streq(uri, dp->uri))
+		{
+			return dp;
+		}
+	}
+	INIT(dp,
+		.uri = uri,
+		.issuers = array_create(0, 1),
+	);
+	array_insert(dps, ARRAY_TAIL, dp);
+	return dp;
+}
+
+/**
+ * Collect CRL issuers and distribution points from the given subject
+ * certificate's CDPs.  The subject certificate's issuer is always added.
+ */
+static void collect_issuers_and_dps(identification_t *issuer_id,
+									x509_t *subject, array_t *issuers,
+									array_t *dps)
+{
+	enumerator_t *cdps;
+	x509_cdp_t *cdp;
+	crl_dp_t *dp;
+	identification_t *id;
+
+	array_insert(issuers, ARRAY_TAIL, issuer_id);
+
+	cdps = subject->create_crl_uri_enumerator(subject);
+	while (cdps->enumerate(cdps, &cdp))
+	{
+		/* the CRL may be issued by a designated CRL issuer */
+		id = add_issuer(issuers, cdp->issuer ?: issuer_id);
+
+		if (cdp->uri)
+		{
+			dp = get_crl_dp(dps, cdp->uri);
+			add_issuer(dp->issuers, id);
+		}
+	}
+	cdps->destroy(cdps);
+}
+
+/**
+ * Check if the given distribution point applies to the given issuer.
+ */
+static bool dp_applies(crl_dp_t *dp, identification_t *issuer)
+{
+	identification_t *id;
+	int i;
+
+	for (i = 0; i < array_count(dp->issuers); i++)
+	{
+		array_get(dp->issuers, i, &id);
+		if (id->equals(id, issuer))
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+
+/**
+ * Check if the IDP distribution point of a CRL covers one of the given
+ * distribution points (issuer/URIs) of a certificate.
+ */
+static bool idp_covers_dp(const crl_idp_t *idp, identification_t *issuer,
+						  array_t *dps)
+{
+	crl_dp_t *dp;
+	char *uri;
+	int i, j;
+
+	if (!array_count(idp->uris))
+	{
+		return TRUE;
+	}
+	for (i = 0; i < array_count(idp->uris); i++)
+	{
+		array_get(idp->uris, i, &uri);
+		for (j = 0; j < array_count(dps); j++)
+		{
+			array_get(dps, j, &dp);
+			if (streq(uri, dp->uri) && dp_applies(dp, issuer))
+			{
+				return TRUE;
+			}
+		}
+	}
+	return FALSE;
+}
+
+/**
+ * Determine whether a CRL applies to the given subject certificate.  CRLs that
+ * have an IDP only cover certificates within their scope, i.e. a certain class
+ * of certificates, optionally restricted to DPs (issuer/URIs).
+ */
+static bool crl_applies(crl_t *crl, x509_t *subject, identification_t *issuer,
+						array_t *dps)
+{
+	const crl_idp_t *idp;
+
+	idp = crl->get_issuingDistributionPoint(crl);
+	if (!idp)
+	{
+		return TRUE;
+	}
+	/* we currently don't handle CRLs with reason flags whose use the RFC
+	 * discourages, likewise for CRLs for attribute certificates that don't
+	 * apply here anyway.  we apply indirect CRLs, but since we currently don't
+	 * support the certificateIssuer extension, we might consider an unrelated
+	 * certificate revoked */
+	if (idp->only_reasons || idp->only_certs == CRL_IDP_ONLY_ATTR_CERTS)
+	{
+		return FALSE;
+	}
+	if (subject->get_flags(subject) & X509_CA)
+	{
+		if (idp->only_certs == CRL_IDP_ONLY_USER_CERTS)
+		{
+			return FALSE;
+		}
+	}
+	else if (idp->only_certs == CRL_IDP_ONLY_CA_CERTS)
+	{
+		return FALSE;
+	}
+	return idp_covers_dp(idp, issuer, dps);
+}
+
+/**
+ * State of the CRLs for a single scope (CRL issuer and IDP)
+ */
+typedef struct {
+
+	/**
+	 * Newest base CRL for this scope.
+	 */
+	certificate_t *base;
+
+	/**
+	 * State derived from the CRLs in this scope.
+	 */
+	validation_state_t state;
+
+} crl_scope_t;
+
+/**
+ * Destroy a CRL scope state
+ */
+CALLBACK(crl_scope_destroy, void,
+	crl_scope_t *scope, int idx, void *unused)
+{
+	DESTROY_IF(scope->base);
+	free(scope);
+}
+
+/**
+ * Check if two CRLs have the same scope, i.e. are issued by the same CRL
+ * issuer and cover the same distribution point/certs
+ */
+static bool check_crl_scope(crl_t *a, crl_t *b)
+{
+	certificate_t *ca = (certificate_t*)a, *cb = (certificate_t*)b;
+	identification_t *issuer = ca->get_issuer(ca);
+
+	return issuer->equals(issuer, cb->get_issuer(cb)) &&
+		   crl_same_scope(a, b);
+}
+
+/**
+ * Find or create the state for the scope of the given CRL.
+ */
+static crl_scope_t *get_crl_scope(array_t *scopes, crl_t *crl)
+{
+	crl_scope_t *scope, *found = NULL;
+	int i;
+
+	for (i = 0; i < array_count(scopes); i++)
+	{
+		array_get(scopes, i, &scope);
+		if (check_crl_scope(crl, (crl_t*)scope->base))
+		{
+			found = scope;
+			break;
+		}
+	}
+	if (!found)
+	{
+		INIT(found,
+			.state = {
+				.valid = VALIDATION_SKIPPED,
+			},
+		);
+		array_insert(scopes, ARRAY_TAIL, found);
+	}
+	return found;
+}
+
+/**
+ * Check if any scope has provided evidence the certificate is revoked.
+ */
+static bool scopes_revoked(array_t *scopes)
+{
+	crl_scope_t *scope;
+	int i;
+
+	for (i = 0; i < array_count(scopes); i++)
+	{
+		array_get(scopes, i, &scope);
+		if (scope->state.valid == VALIDATION_REVOKED)
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/**
+ * Check if the verdicts of all scopes are final, i.e. no further CRLs have to
+ * be fetched.
+ */
+static bool scopes_final(array_t *scopes)
+{
+	crl_scope_t *scope;
+	bool any_non_final = FALSE;
+	int i;
+
+	if (!array_count(scopes))
+	{
+		return FALSE;
+	}
+	for (i = 0; i < array_count(scopes); i++)
+	{
+		array_get(scopes, i, &scope);
+		if (scope->state.valid == VALIDATION_REVOKED)
+		{	/* revocation is a final verdict in any scope */
+			return TRUE;
+		}
+		if (!is_state_final(&scope->state))
+		{
+			any_non_final = TRUE;
+		}
+	}
+	return !any_non_final;
+}
+
+/**
+ * Combine the verdicts of all scopes.
+ */
+static cert_validation_t combine_scopes(array_t *scopes)
+{
+	crl_scope_t *scope;
+	cert_validation_t valid = VALIDATION_SKIPPED;
+	int i;
+
+	for (i = 0; i < array_count(scopes); i++)
+	{
+		array_get(scopes, i, &scope);
+		switch (scope->state.valid)
+		{
+			case VALIDATION_REVOKED:
+				return VALIDATION_REVOKED;
+			case VALIDATION_ON_HOLD:
+				valid = VALIDATION_ON_HOLD;
+				break;
+			case VALIDATION_GOOD:
+				if (valid == VALIDATION_SKIPPED || valid == VALIDATION_STALE)
+				{
+					valid = VALIDATION_GOOD;
+				}
+				break;
+			case VALIDATION_STALE:
+				if (valid == VALIDATION_SKIPPED)
+				{
+					valid = VALIDATION_STALE;
+				}
+				break;
+			default:
+				break;
+		}
+	}
+	return valid;
+}
+
+/**
+ * Search an entry for the given subject certificate in the given CRL.
+ * Returns the reason code and timestamp if found.
+ */
+static bool find_revocation(crl_t *crl, x509_t *subject, crl_reason_t *reason,
+							time_t *date)
 {
 	enumerator_t *enumerator;
+	chunk_t subject_serial, serial;
+	time_t revocation;
+	crl_reason_t r;
+	bool found = FALSE;
+
+	subject_serial = subject->get_serial(subject);
+	enumerator = crl->create_enumerator(crl);
+	while (enumerator->enumerate(enumerator, &serial, &revocation, &r))
+	{
+		if (chunk_equals(subject_serial, serial))
+		{
+			*reason = r;
+			*date = revocation;
+			found = TRUE;
+			break;
+		}
+	}
+	enumerator->destroy(enumerator);
+	return found;
+}
+
+/**
+ * Add a base CRL candidate and update the verdict of its scope.
+ */
+static void add_base_crl(certificate_t *cand, array_t *scopes,
+						 x509_t *subject, bool cache, identification_t *issuer,
+						 array_t *dps)
+{
+	crl_scope_t *scope;
 	time_t now, revocation;
 	crl_reason_t reason;
-	chunk_t subject_serial, serial;
 	crl_t *crl = (crl_t*)cand;
 
-	if (base)
+	if (crl->is_delta_crl(crl, NULL))
 	{
-		if (!crl->is_delta_crl(crl, &serial) ||
-			!chunk_equals(serial, base->get_serial(base)))
-		{
-			cand->destroy(cand);
-			return best;
-		}
+		cand->destroy(cand);
+		return;
 	}
-	else
+	if (!crl_applies(crl, subject, issuer, dps))
 	{
-		if (crl->is_delta_crl(crl, NULL))
-		{
-			cand->destroy(cand);
-			return best;
-		}
+		DBG2(DBG_CFG, "  crl does not cover the certificate");
+		cand->destroy(cand);
+		return;
+	}
+	now = time(NULL);
+	if (!crl_usable(cand, now))
+	{
+		cand->destroy(cand);
+		return;
 	}
 
-	/* check CRL signature */
-	if (!verify_crl(cand))
+	scope = get_crl_scope(scopes, crl);
+	if (scope->base && !crl_is_newer(crl, (crl_t*)scope->base))
 	{
-		DBG1(DBG_CFG, "crl response verification failed");
+		cand->destroy(cand);
+		return;
+	}
+
+	if (find_revocation(crl, subject, &reason, &revocation))
+	{
+		scope->state.stale = !is_crl_valid(cand, now, cache);
+
+		/* revocation is always valid even if stale */
+		if (reason != CRL_REASON_CERTIFICATE_HOLD)
+		{
+			scope->state.valid = VALIDATION_REVOKED;
+		}
+		else
+		{
+			/* if the cert is on hold, a newer delta CRL may mark it as
+			 * removed again or a full CRL might not list it at all */
+			scope->state.valid = VALIDATION_ON_HOLD;
+		}
+		DBG1(DBG_CFG, "certificate was revoked on %T, reason: %N",
+			 &revocation, TRUE, crl_reason_names, reason);
+		DESTROY_IF(scope->base);
+		scope->base = cand;
+		return;
+	}
+
+	/* a newer full CRL that no longer lists an on-hold certificate ends that
+	 * status within this scope */
+	scope->state.stale = !is_crl_valid(cand, now, cache);
+	scope->state.valid = scope->state.stale ? VALIDATION_STALE
+											: VALIDATION_GOOD;
+	DESTROY_IF(scope->base);
+	scope->base = cand;
+}
+
+/**
+ * Get the better of two delta CRLs, and check for usable CRL info.
+ */
+static certificate_t *get_better_delta_crl(x509_t *subject, certificate_t *cand,
+										   certificate_t *best,
+										   crl_scope_t *scope,
+										   validation_state_t *state,
+										   chunk_t *incomplete_ref, bool cache)
+{
+	crl_t *delta = (crl_t*)cand, *base = (crl_t*)scope->base;
+	chunk_t delta_serial, base_serial, ref_serial = chunk_empty;
+	crl_reason_t reason;
+	time_t now, revocation;
+	bool found;
+
+	/* following RFC 5280, section 5.2.4, delta CRL and base must encode
+	 * crlNumber, they must be (a) issued by the same issuer and (b) have the
+	 * same scope and (d) the base's serial must be smaller than the delta's
+	 * serial.  condition (c) is handled below */
+	delta_serial = delta->get_serial(delta);
+	base_serial = base->get_serial(base);
+	if (!delta_serial.len || !base_serial.len ||
+		!delta->is_delta_crl(delta, &ref_serial) ||
+		!check_crl_scope(delta, base) ||
+		chunk_compare(base_serial, delta_serial) >= 0)
+	{
 		cand->destroy(cand);
 		return best;
 	}
 	now = time(NULL);
-	if (is_crl_not_valid_yet(cand, now))
+	if (!crl_usable(cand, now))
 	{
 		cand->destroy(cand);
 		return best;
 	}
-	if (best && !crl_is_newer(crl, (crl_t*)best))
+	if (best && !crl_is_newer(delta, (crl_t*)best))
 	{
 		cand->destroy(cand);
 		return best;
 	}
 
-	subject_serial = subject->get_serial(subject);
-	enumerator = crl->create_enumerator(crl);
-	while (enumerator->enumerate(enumerator, &serial, &revocation, &reason))
+	found = find_revocation(delta, subject, &reason, &revocation);
+	if (found && reason != CRL_REASON_REMOVE_FROM_CRL)
 	{
-		if (chunk_equals(subject_serial, serial))
+		/* revocation is always valid even if stale */
+		state->stale = !is_crl_valid(cand, now, cache);
+		if (reason != CRL_REASON_CERTIFICATE_HOLD)
 		{
-			state->stale = !is_crl_valid(cand, now, cache);
-
-			if (base &&
-				reason == CRL_REASON_REMOVE_FROM_CRL)
-			{
-				state->valid = state->stale ? VALIDATION_STALE : VALIDATION_GOOD;
-				DBG1(DBG_CFG, "certificate was removed from CRL on %T",
-					 &revocation, TRUE);
-			}
-			else
-			{
-				/* revocation is always valid even if stale */
-				if (reason != CRL_REASON_CERTIFICATE_HOLD)
-				{
-					state->valid = VALIDATION_REVOKED;
-				}
-				else
-				{
-					/* if the cert is on hold, a newer delta CRL may mark it as
-					 * removed again or a full CRL might not list it at all */
-					state->valid = VALIDATION_ON_HOLD;
-				}
-				DBG1(DBG_CFG, "certificate was revoked on %T, reason: %N",
-					 &revocation, TRUE, crl_reason_names, reason);
-			}
-			enumerator->destroy(enumerator);
-			DESTROY_IF(best);
-			return cand;
+			state->valid = VALIDATION_REVOKED;
 		}
+		else
+		{
+			/* if the cert is on hold, a newer delta CRL may mark it as
+			 * removed again */
+			state->valid = VALIDATION_ON_HOLD;
+		}
+		DBG1(DBG_CFG, "certificate was revoked on %T, reason: %N",
+			 &revocation, TRUE, crl_reason_names, reason);
+		DESTROY_IF(best);
+		return cand;
 	}
-	enumerator->destroy(enumerator);
 
-	/* a newer full CRL that no longer lists an on-hold certificate ends that
-	 * status, however, a delta CRL that doesn't explicitly list it does not,
-	 * so the base CRL's status still applies */
-	state->stale = !is_crl_valid(cand, now, cache);
-	if (!base || state->base_valid != VALIDATION_ON_HOLD)
+	/* to build a complete CRL, the RFC requires that (c) the base CRL's serial
+	 * must not be smaller than the one referenced by the delta CRL (we might be
+	 * missing revocations that are only in that base), so only consider
+	 * revocation but nothing else and report back the referenced serial */
+	if (chunk_compare(base_serial, ref_serial) < 0)
 	{
+		DBG2(DBG_CFG, "  delta CRL #%#B references newer base CRL #%#B than we "
+			 "have (#%#B)", &delta_serial, &ref_serial, &base_serial);
+
+		if (!incomplete_ref->len ||
+			chunk_compare(ref_serial, *incomplete_ref) > 0)
+		{
+			chunk_free(incomplete_ref);
+			*incomplete_ref = chunk_clone(ref_serial);
+		}
+		cand->destroy(cand);
+		return best;
+	}
+
+	if (found && reason == CRL_REASON_REMOVE_FROM_CRL)
+	{
+		state->stale = !is_crl_valid(cand, now, cache);
 		state->valid = state->stale ? VALIDATION_STALE : VALIDATION_GOOD;
+		DBG1(DBG_CFG, "certificate was removed from CRL on %T",
+			 &revocation, TRUE);
+		DESTROY_IF(best);
+		return cand;
+	}
+
+	/* a delta CRL that doesn't explicitly list the certificate does not change
+	 * the base CRL's on-hold status */
+	state->stale = !is_crl_valid(cand, now, cache);
+	if (scope->state.valid == VALIDATION_ON_HOLD)
+	{
+		state->valid = VALIDATION_ON_HOLD;
 	}
 	else
 	{
-		state->valid = VALIDATION_ON_HOLD;
+		state->valid = state->stale ? VALIDATION_STALE : VALIDATION_GOOD;
 	}
 	DESTROY_IF(best);
 	return cand;
 }
 
 /**
- * Find or fetch a CRL for a given subject/issuer, the validation state and
- * best CRL are updated accordingly
+ * Look for a delta CRL for a given scope's base CRL and update its verdict.
  */
-static void find_crl(private_revocation_validator_t *this, x509_t *subject,
-					 identification_t *issuer, crl_t *base,
-					 validation_state_t *state, certificate_t **best,
-					 bool *uri_found)
+static void check_delta_crl(private_revocation_validator_t *this,
+							x509_t *subject, crl_scope_t *scope)
 {
+	validation_state_t state = init_state(VALIDATION_SKIPPED, FALSE);
+	crl_t *base = (crl_t*)scope->base;
+	certificate_t *best = NULL, *current;
 	enumerator_t *enumerator;
-	certificate_t *current;
-	char *uri;
+	identification_t *issuer_id;
+	x509_cdp_t *cdp;
+	chunk_t chunk, incomplete_ref = chunk_empty;
 
-	/* find a cached (delta) crl */
+	chunk = base->get_authKeyIdentifier(base);
+	if (chunk.len)
+	{
+		issuer_id = identification_create_from_encoding(ID_KEY_ID, chunk);
+	}
+	else
+	{
+		issuer_id = scope->base->get_issuer(scope->base);
+		issuer_id = issuer_id->clone(issuer_id);
+	}
+
+	/* lookup cached delta CRLs via the base CRL's issuer identity */
 	enumerator = lib->credmgr->create_cert_enumerator(lib->credmgr,
-										CERT_X509_CRL, KEY_ANY, issuer, FALSE);
+									CERT_X509_CRL, KEY_ANY, issuer_id, FALSE);
 	while (enumerator->enumerate(enumerator, &current))
 	{
 		current->get_ref(current);
-		*best = get_better_crl(current, *best, subject, state, FALSE, base);
-		if (*best && state->valid == VALIDATION_REVOKED)
+		best = get_better_delta_crl(subject, current, best, scope, &state,
+									&incomplete_ref, FALSE);
+		if (best && state.valid == VALIDATION_REVOKED)
 		{	/* revoked certificates can't get unrevoked */
 			break;
 		}
 	}
 	enumerator->destroy(enumerator);
-	if (*best && is_state_final(state))
-	{
-		DBG1(DBG_CFG, "  using cached crl");
-	}
 
-	/* fallback to fetching crls from credential sets cdps */
-	if (!base && !is_state_final(state))
+	/* fetch from URIs found in Freshest CRL extension */
+	enumerator = base->create_delta_crl_uri_enumerator(base);
+	while (!is_state_final(&state) &&
+		   enumerator->enumerate(enumerator, &cdp))
 	{
-		enumerator = lib->credmgr->create_cdp_enumerator(lib->credmgr,
-														 CERT_X509_CRL, issuer);
-		while (enumerator->enumerate(enumerator, &uri))
+		current = this->fetcher->fetch_crl(this->fetcher, cdp->uri);
+		if (current)
 		{
-			*uri_found = TRUE;
-			current = this->fetcher->fetch_crl(this->fetcher, uri);
-			if (current)
+			if (!current->has_issuer(current, issuer_id))
 			{
-				if (!current->has_issuer(current, issuer))
-				{
-					DBG1(DBG_CFG, "issuer of fetched CRL '%Y' does not match CRL "
-						 "issuer '%Y'", current->get_issuer(current), issuer);
-					current->destroy(current);
-					continue;
-				}
-				*best = get_better_crl(current, *best, subject, state,
-									   TRUE, base);
-				if (*best == current && is_state_final(state))
-				{
-					break;
-				}
+				DBG1(DBG_CFG, "issuer of fetched delta CRL '%Y' does not match "
+					 "base CRL's issuer '%Y'",
+					 current->get_issuer(current),
+					 scope->base->get_issuer(scope->base));
+				current->destroy(current);
+				continue;
+			}
+			best = get_better_delta_crl(subject, current, best, scope, &state,
+										&incomplete_ref, TRUE);
+			if (best == current && is_state_final(&state))
+			{
+				break;
 			}
 		}
-		enumerator->destroy(enumerator);
 	}
+	enumerator->destroy(enumerator);
+	issuer_id->destroy(issuer_id);
+
+	if (best)
+	{
+		/* if the best usable delta CRL was issued after the base CRL referenced
+		 * by a non-combinable delta, it should cover that base's state */
+		if (incomplete_ref.len)
+		{
+			chunk_t serial = ((crl_t*)best)->get_serial((crl_t*)best);
+			if (chunk_compare(serial, incomplete_ref) >= 0)
+			{
+				chunk_free(&incomplete_ref);
+			}
+		}
+		best->destroy(best);
+		scope->state = state;
+	}
+	/* if we found a delta CRL that references a newer base and the best usable
+	 * delta doesn't cover it, we might be missing revocation information,
+	 * so downgrade the verdict */
+	if (incomplete_ref.len && scope->state.valid == VALIDATION_GOOD)
+	{
+		scope->state.valid = VALIDATION_STALE;
+		scope->state.stale = TRUE;
+	}
+	chunk_free(&incomplete_ref);
 }
 
 /**
  * Check if the issuer of the given CRL matches
  */
-static bool check_issuer(certificate_t *crl, x509_t *issuer, x509_cdp_t *cdp)
+static bool check_issuer(certificate_t *crl, x509_t *issuer,
+						 identification_t *cdp_issuer)
 {
 	certificate_t *cissuer = (certificate_t*)issuer;
 	identification_t *id;
 	chunk_t chunk;
 	bool matches = FALSE;
 
-	if (cdp->issuer)
+	if (cdp_issuer)
 	{
-		return crl->has_issuer(crl, cdp->issuer);
+		return crl->has_issuer(crl, cdp_issuer);
 	}
 	/* check SKI/AKI first, but fall back to DN matching */
 	chunk = issuer->get_subjectKeyIdentifier(issuer);
@@ -660,158 +1148,140 @@ static bool check_issuer(certificate_t *crl, x509_t *issuer, x509_cdp_t *cdp)
 }
 
 /**
- * Look for a delta CRL for a given base CRL
- */
-static cert_validation_t check_delta_crl(private_revocation_validator_t *this,
-									x509_t *subject, x509_t *issuer,
-									crl_t *base, cert_validation_t base_valid)
-{
-	validation_state_t state = { VALIDATION_SKIPPED, base_valid, FALSE };
-	certificate_t *best = NULL, *current;
-	certificate_t *cissuer DBG_UNUSED = (certificate_t*)issuer;
-	enumerator_t *enumerator;
-	identification_t *id;
-	x509_cdp_t *cdp;
-	chunk_t chunk;
-	bool uri;
-
-	/* find cached delta CRL via subjectKeyIdentifier */
-	chunk = issuer->get_subjectKeyIdentifier(issuer);
-	if (chunk.len)
-	{
-		id = identification_create_from_encoding(ID_KEY_ID, chunk);
-		find_crl(this, subject, id, base, &state, &best, &uri);
-		id->destroy(id);
-	}
-
-	/* find delta CRL by CRLIssuer */
-	enumerator = subject->create_crl_uri_enumerator(subject);
-	while (state.valid != VALIDATION_REVOKED &&
-		   enumerator->enumerate(enumerator, &cdp))
-	{
-		if (cdp->issuer)
-		{
-			find_crl(this, subject, cdp->issuer, base, &state, &best, &uri);
-		}
-	}
-	enumerator->destroy(enumerator);
-
-	/* fetch from URIs found in Freshest CRL extension */
-	enumerator = base->create_delta_crl_uri_enumerator(base);
-	while (!is_state_final(&state) &&
-		   enumerator->enumerate(enumerator, &cdp))
-	{
-		current = this->fetcher->fetch_crl(this->fetcher, cdp->uri);
-		if (current)
-		{
-			if (!check_issuer(current, issuer, cdp))
-			{
-				DBG1(DBG_CFG, "issuer of fetched delta CRL '%Y' does not match "
-					 "certificate's %sissuer '%Y'",
-					 current->get_issuer(current), cdp->issuer ? "CRL " : "",
-					 cdp->issuer ?: cissuer->get_subject(cissuer));
-				current->destroy(current);
-				continue;
-			}
-			best = get_better_crl(current, best, subject, &state, TRUE, base);
-			if (best == current && is_state_final(&state))
-			{
-				break;
-			}
-		}
-	}
-	enumerator->destroy(enumerator);
-
-	if (best)
-	{
-		best->destroy(best);
-		return state.valid;
-	}
-	return base_valid;
-}
-
-/**
- * validate a x509 certificate using CRL
+ * Validate a x509 certificate using CRLs.
  */
 static cert_validation_t check_crl(private_revocation_validator_t *this,
 								   x509_t *subject, x509_t *issuer,
 								   auth_cfg_t *auth)
 {
-	validation_state_t state = init_state(VALIDATION_SKIPPED, FALSE);
-	certificate_t *best = NULL, *cissuer DBG_UNUSED = (certificate_t*)issuer;
-	identification_t *id;
-	x509_cdp_t *cdp;
+	array_t *issuers, *dps, *scopes;
+	crl_scope_t *scope;
+	cert_validation_t valid;
+	certificate_t *cissuer = (certificate_t*)issuer, *current;
+	identification_t *issuer_id, *crl_issuer, *cdp_issuer;
+	crl_dp_t *dp;
+	char *uri;
 	bool uri_found = FALSE;
-	certificate_t *current;
 	enumerator_t *enumerator;
 	chunk_t chunk;
+	int i, j;
 
-	/* use issuers subjectKeyIdentifier to find a cached CRL / fetch from CDP */
+	issuers = array_create(0, 2);
+	dps = array_create(0, 2);
+	scopes = array_create(0, 2);
+
 	chunk = issuer->get_subjectKeyIdentifier(issuer);
 	if (chunk.len)
 	{
-		id = identification_create_from_encoding(ID_KEY_ID, chunk);
-		find_crl(this, subject, id, NULL, &state, &best, &uri_found);
-		id->destroy(id);
+		issuer_id = identification_create_from_encoding(ID_KEY_ID, chunk);
+	}
+	else
+	{	/* only the case if SHA-1 failed to produce a fallback key ID */
+		issuer_id = cissuer->get_subject(cissuer);
+		issuer_id = issuer_id->clone(issuer_id);
 	}
 
-	/* find a cached CRL or fetch via configured CDP via CRLIssuer */
-	enumerator = subject->create_crl_uri_enumerator(subject);
-	while (state.valid != VALIDATION_REVOKED &&
-		   enumerator->enumerate(enumerator, &cdp))
+	collect_issuers_and_dps(issuer_id, subject, issuers, dps);
+
+	/* find cached/configured CRLs for each potential issuer first */
+	for (i = 0; i < array_count(issuers); i++)
 	{
-		if (cdp->issuer)
+		array_get(issuers, i, &crl_issuer);
+		enumerator = lib->credmgr->create_cert_enumerator(lib->credmgr,
+								CERT_X509_CRL, KEY_ANY, crl_issuer, FALSE);
+		while (!scopes_revoked(scopes) &&
+			   enumerator->enumerate(enumerator, &current))
 		{
-			find_crl(this, subject, cdp->issuer, NULL, &state, &best,
-					 &uri_found);
+			current->get_ref(current);
+			add_base_crl(current, scopes, subject, FALSE, crl_issuer, dps);
+		}
+		enumerator->destroy(enumerator);
+	}
+	if (scopes_final(scopes))
+	{
+		DBG1(DBG_CFG, "  using cached crl");
+	}
+
+	/* fetch from configured CDPs for the subject certificate issuer (we only
+	 * store them for CA certificates, so no need to do so for CRLIssuers) */
+	enumerator = lib->credmgr->create_cdp_enumerator(lib->credmgr,
+													 CERT_X509_CRL, issuer_id);
+	while (!scopes_final(scopes) && enumerator->enumerate(enumerator, &uri))
+	{
+		uri_found = TRUE;
+		current = this->fetcher->fetch_crl(this->fetcher, uri);
+		if (current)
+		{
+			if (!check_issuer(current, issuer, NULL))
+			{
+				DBG1(DBG_CFG, "issuer of fetched CRL '%Y' does not match CRL "
+					 "issuer '%Y'", current->get_issuer(current),
+					 cissuer->get_subject(cissuer));
+				current->destroy(current);
+				continue;
+			}
+			add_base_crl(current, scopes, subject, TRUE, issuer_id, dps);
 		}
 	}
 	enumerator->destroy(enumerator);
 
-	/* fallback to fetching CRLs from CDPs found in subjects certificate */
-	if (!is_state_final(&state))
+	/* fetch from subject CDPs after checking the caches and configured CDPs */
+	for (i = 0; !scopes_final(scopes) && i < array_count(dps); i++)
 	{
-		enumerator = subject->create_crl_uri_enumerator(subject);
-		while (enumerator->enumerate(enumerator, &cdp))
+		array_get(dps, i, &dp);
+		uri_found = TRUE;
+		current = this->fetcher->fetch_crl(this->fetcher, dp->uri);
+		if (current)
 		{
-			uri_found = TRUE;
-			current = this->fetcher->fetch_crl(this->fetcher, cdp->uri);
-			if (current)
+			identification_t *found_issuer = NULL;
+
+			for (j = 0; j < array_count(dp->issuers); j++)
 			{
-				if (!check_issuer(current, issuer, cdp))
+				array_get(dp->issuers, j, &crl_issuer);
+				cdp_issuer = crl_issuer != issuer_id ? crl_issuer : NULL;
+				if (check_issuer(current, issuer, cdp_issuer))
 				{
-					DBG1(DBG_CFG, "issuer of fetched CRL '%Y' does not match "
-						 "certificate's %sissuer '%Y'",
-						 current->get_issuer(current), cdp->issuer ? "CRL " : "",
-						 cdp->issuer ?: cissuer->get_subject(cissuer));
-					current->destroy(current);
-					continue;
-				}
-				best = get_better_crl(current, best, subject, &state,
-									  TRUE, NULL);
-				if (best == current && is_state_final(&state))
-				{
+					found_issuer = crl_issuer;
 					break;
 				}
 			}
+			if (!found_issuer)
+			{
+				DBG1(DBG_CFG, "issuer of fetched CRL '%Y' does not match "
+					 "certificate's issuer '%Y'%s",
+					 current->get_issuer(current),
+					 cissuer->get_subject(cissuer),
+					 array_count(dp->issuers) > 1 ? " or any CRL issuers" : "");
+				current->destroy(current);
+				continue;
+			}
+			add_base_crl(current, scopes, subject, TRUE, found_issuer, dps);
 		}
-		enumerator->destroy(enumerator);
 	}
 
-	/* look for delta CRLs */
-	if (best && (state.valid == VALIDATION_GOOD ||
-		state.valid == VALIDATION_STALE || state.valid == VALIDATION_ON_HOLD))
+	/* look for delta CRLs for the base CRL of each scope */
+	for (i = 0; !scopes_revoked(scopes) && i < array_count(scopes); i++)
 	{
-		state.valid = check_delta_crl(this, subject, issuer, (crl_t*)best,
-									  state.valid);
+		array_get(scopes, i, &scope);
+		if (scope->base)
+		{
+			check_delta_crl(this, subject, scope);
+		}
 	}
+
+	valid = combine_scopes(scopes);
+
+	array_destroy_function(scopes, crl_scope_destroy, NULL);
+	array_destroy_function(dps, crl_dp_destroy, NULL);
+	array_destroy(issuers);
+	issuer_id->destroy(issuer_id);
 
 	/* an uri was found, but no result. switch validation state to failed */
-	if (state.valid == VALIDATION_SKIPPED && uri_found)
+	if (valid == VALIDATION_SKIPPED && uri_found)
 	{
-		state.valid = VALIDATION_FAILED;
+		valid = VALIDATION_FAILED;
 	}
-	if (state.valid == VALIDATION_SKIPPED)
+	if (valid == VALIDATION_SKIPPED)
 	{	/* if we skipped CRL validation, we use the result of OCSP for
 		 * constraint checking */
 		auth->add(auth, AUTH_RULE_CRL_VALIDATION,
@@ -819,10 +1289,9 @@ static cert_validation_t check_crl(private_revocation_validator_t *this,
 	}
 	else
 	{
-		auth->add(auth, AUTH_RULE_CRL_VALIDATION, state.valid);
+		auth->add(auth, AUTH_RULE_CRL_VALIDATION, valid);
 	}
-	DESTROY_IF(best);
-	return state.valid;
+	return valid;
 }
 
 METHOD(cert_validator_t, validate_online, bool,

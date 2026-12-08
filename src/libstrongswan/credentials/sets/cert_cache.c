@@ -109,9 +109,9 @@ static void replace_relation(relation_t *rel, certificate_t *subject,
 }
 
 /**
- * Handle a CRL relation by checking whether the CRLs are by the same issuer
- * and of the same type and only replacing the current relation if the subject
- * is newer.
+ * Handle a CRL relation by checking whether the CRLs are by the same issuer,
+ * of the same type and same scope and only replacing the current relation if
+ * the subject is newer.
  *
  * The lock must be held.
  *
@@ -127,10 +127,11 @@ static bool handle_crl_relation(relation_t *rel, certificate_t *subject,
 	{
 		cached_crl = (crl_t*)rel->subject;
 
-		if (cached_crl->is_delta_crl(cached_crl, NULL) ==
-				   crl->is_delta_crl(crl, NULL))
+		if (crl_same_scope(crl, cached_crl) &&
+			cached_crl->is_delta_crl(cached_crl, NULL) ==
+					crl->is_delta_crl(crl, NULL))
 		{
-			/* replace newer CRLs of the same type, don't attempt
+			/* replace newer CRLs of the same scope and type, don't attempt
 			 * to cache an older version */
 			if (crl_is_newer(crl, cached_crl))
 			{
