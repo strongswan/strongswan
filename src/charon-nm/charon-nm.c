@@ -18,6 +18,10 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <errno.h>
+#include <getopt.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/file.h>
 
 #include <daemon.h>
 
@@ -145,12 +149,66 @@ static bool lookup_uid_gid()
 }
 
 /**
+ * First and last routing table the instances of charon-nm select from, the
+ * last is below the table charon uses by default
+ */
+#define ROUTING_TABLE_FIRST 210
+#define ROUTING_TABLE_LAST 219
+
+/**
+ * Lock file of a routing table
+ */
+#define ROUTING_TABLE_LOCK IPSEC_PIDDIR "/charon-nm.%d.lock"
+
+/**
+ * Descriptor of the lock file of the selected routing table, open and locked
+ * until the process ends
+ */
+static int table_lock = -1;
+
+/**
+ * Select the routing table of this instance, the first whose lock file is
+ * not locked by another instance, as NM starts an instance per connection
+ * and their routes and routing rules would conflict in one table. The lock
+ * of an instance that crashed is released by the kernel, so the next
+ * instance selects its table and replaces the routes left in it.
+ */
+static int select_routing_table()
+{
+	char path[PATH_MAX];
+	int table;
+
+	for (table = ROUTING_TABLE_FIRST; table <= ROUTING_TABLE_LAST; table++)
+	{
+		int lock;
+
+		snprintf(path, sizeof(path), ROUTING_TABLE_LOCK, table);
+		lock = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, S_IRUSR | S_IWUSR);
+		if (lock == -1)
+		{
+			DBG1(DBG_DMN, "unable to open '%s': %s", path, strerror(errno));
+			break;
+		}
+		if (flock(lock, LOCK_EX | LOCK_NB) == 0)
+		{
+			table_lock = lock;
+			return table;
+		}
+		close(lock);
+	}
+	DBG1(DBG_DMN, "no routing table locked, sharing table %d",
+		 ROUTING_TABLE_FIRST);
+	return ROUTING_TABLE_FIRST;
+}
+
+/**
  * Main function, starts NetworkManager backend.
  */
 int main(int argc, char *argv[])
 {
 	struct sigaction action;
 	int status = SS_RC_INITIALIZATION_FAILED;
+	const char *bus_name = NULL;
 
 	/* logging for library during initialization, as we have no bus yet */
 	dbg = dbg_syslog;
@@ -185,6 +243,26 @@ int main(int argc, char *argv[])
 		goto deinit;
 	}
 
+	/* handle arguments */
+	for (;;)
+	{
+		struct option long_opts[] = {
+			{ "bus-name", required_argument, NULL, 'b' },
+			{ 0,0,0,0 }
+		};
+		switch (getopt_long(argc, argv, "", long_opts, NULL))
+		{
+			case EOF:
+				break;
+			case 'b':
+				bus_name = optarg;
+				continue;
+			default:
+				continue;
+		}
+		break;
+	}
+
 	/* make sure we log to the DAEMON facility by default */
 	lib->settings->set_int(lib->settings, "charon-nm.syslog.daemon.default",
 		lib->settings->get_int(lib->settings,
@@ -205,10 +283,14 @@ int main(int argc, char *argv[])
 	/* install routes via XFRM interfaces, if we can use them */
 	lib->settings->set_default_str(lib->settings,
 				"charon-nm.plugins.kernel-netlink.install_routes_xfrmi", "yes");
-	/* use a separate routing table to avoid conflicts with regular charon */
-	lib->settings->set_default_str(lib->settings,
-				"charon-nm.routing_table", "210");
-	/* use the same value as priority (higher than charon's default) */
+	/* use a separate routing table to avoid conflicts with regular charon and
+	 * with other instances of charon-nm, unless a table is configured */
+	if (!lib->settings->get_str(lib->settings, "charon-nm.routing_table", NULL))
+	{
+		lib->settings->set_int(lib->settings, "charon-nm.routing_table",
+							   select_routing_table());
+	}
+	/* use the same priority for all of them (higher than charon's default) */
 	lib->settings->set_default_str(lib->settings,
 				"charon-nm.routing_table_prio", "210");
 	/* bypass IKE/ESP from these routes in case traffic selectors conflict */
@@ -239,7 +321,7 @@ int main(int argc, char *argv[])
 	}
 
 	/* register NM backend to be loaded with plugins */
-	nm_backend_register();
+	nm_backend_register(bus_name);
 
 	/* INT and TERM are handled by sigwaitinfo() in run() so we mask them in
 	 * all threads, including the ones spawned by GLib when the VPN plugin is

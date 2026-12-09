@@ -1485,7 +1485,8 @@ static void nm_strongswan_plugin_class_init(
  * Object constructor
  */
 NMStrongswanPlugin *nm_strongswan_plugin_new(nm_creds_t *creds,
-											 nm_handler_t *handler)
+											 nm_handler_t *handler,
+											 const char *bus_name)
 {
 	GError *error = NULL;
 
@@ -1493,7 +1494,10 @@ NMStrongswanPlugin *nm_strongswan_plugin_new(nm_creds_t *creds,
 					NM_TYPE_STRONGSWAN_PLUGIN,
 					NULL,
 					&error,
-					NM_VPN_SERVICE_PLUGIN_DBUS_SERVICE_NAME, NM_DBUS_SERVICE_STRONGSWAN,
+					NM_VPN_SERVICE_PLUGIN_DBUS_SERVICE_NAME,
+					bus_name ?: NM_DBUS_SERVICE_STRONGSWAN,
+					NM_VPN_SERVICE_PLUGIN_DBUS_WATCH_PEER,
+					bus_name != NULL,
 					NULL);
 
 	if (plugin)
