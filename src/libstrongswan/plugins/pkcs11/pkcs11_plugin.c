@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2011 Tobias Brunner
+ * Copyright (C) 2011-2026 Tobias Brunner
  * Copyright (C) 2010 Martin Willi
  *
  * Copyright (C) secunet Security Networks AG
@@ -99,46 +99,74 @@ static pkcs11_creds_t *find_creds(private_pkcs11_plugin_t *this,
 }
 
 /**
+ * Add a credential set or update an existing one for the given slot depending
+ * on whether the token has changed.
+ */
+static void add_creds(private_pkcs11_plugin_t *this, pkcs11_library_t *p11,
+					  CK_SLOT_ID slot, CK_TOKEN_INFO *token)
+{
+	pkcs11_creds_t *found, *creds;
+	bool updated;
+
+	if (!lib->settings->get_bool(lib->settings,
+								 "%s.plugins.pkcs11.modules.%s.load_certs",
+								 TRUE, lib->ns, p11->get_name(p11)))
+	{
+		return;
+	}
+
+	/* ignore the event if the token is already loaded */
+	this->mutex->lock(this->mutex);
+	found = find_creds(this, p11, slot, FALSE);
+	if (found && found->is_token(found, token))
+	{
+		this->mutex->unlock(this->mutex);
+		return;
+	}
+	this->mutex->unlock(this->mutex);
+
+	creds = pkcs11_creds_create(p11, slot, token);
+	if (!creds)
+	{
+		return;
+	}
+
+	/* check again to avoid duplicates if there are multiple concurrent calls
+	 * to this function (e.g. via reload()) */
+	this->mutex->lock(this->mutex);
+	found = find_creds(this, p11, slot, FALSE);
+	if (found)
+	{
+		/* update the information for the current slot unless it's already the
+		 * same token that might have been added while we read the certs */
+		updated = found->update(found, creds);
+		this->mutex->unlock(this->mutex);
+		creds->destroy(creds);
+		if (updated)
+		{	/* flush the cache only if the information was changed */
+			lib->credmgr->flush_cache(lib->credmgr, CERT_X509);
+		}
+	}
+	else
+	{
+		this->creds->insert_last(this->creds, creds);
+		lib->credmgr->add_set(lib->credmgr, &creds->set);
+		this->mutex->unlock(this->mutex);
+	}
+}
+
+/**
  * Token event callback function
  */
 static void token_event_cb(private_pkcs11_plugin_t *this, pkcs11_library_t *p11,
-						   CK_SLOT_ID slot, bool add)
+						   CK_SLOT_ID slot, CK_TOKEN_INFO *token, bool add)
 {
-	pkcs11_creds_t *creds, *found = NULL;
+	pkcs11_creds_t *found;
 
 	this->handle_events_lock->read_lock(this->handle_events_lock);
 	if (add && this->handle_events)
 	{
-		if (lib->settings->get_bool(lib->settings,
-								"%s.plugins.pkcs11.modules.%s.load_certs",
-								TRUE, lib->ns, p11->get_name(p11)))
-		{
-			/* ignore the event for an already active slot */
-			this->mutex->lock(this->mutex);
-			found = find_creds(this, p11, slot, FALSE);
-			this->mutex->unlock(this->mutex);
-
-			if (!found)
-			{
-				creds = pkcs11_creds_create(p11, slot);
-				if (creds)
-				{
-					this->mutex->lock(this->mutex);
-					/* check again to avoid duplicates if there are multiple
-					 * concurrent calls to this function (e.g. via reload()) */
-					if (!find_creds(this, p11, slot, FALSE))
-					{
-						this->creds->insert_last(this->creds, creds);
-						lib->credmgr->add_set(lib->credmgr, &creds->set);
-					}
-					else
-					{
-						creds->destroy(creds);
-					}
-					this->mutex->unlock(this->mutex);
-				}
-			}
-		}
+		add_creds(this, p11, slot, token);
 	}
 	else if (this->handle_events)
 	{
@@ -182,7 +210,7 @@ static bool handle_certs(private_pkcs11_plugin_t *this,
 		enumerator = this->manager->create_token_enumerator(this->manager);
 		while (enumerator->enumerate(enumerator, &p11, &slot))
 		{
-			token_event_cb(this, p11, slot, TRUE);
+			token_event_cb(this, p11, slot, NULL, TRUE);
 		}
 		enumerator->destroy(enumerator);
 

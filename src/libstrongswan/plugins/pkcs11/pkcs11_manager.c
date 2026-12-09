@@ -108,7 +108,8 @@ static void print_mechs(lib_entry_t *entry, CK_SLOT_ID slot)
 /**
  * Handle a token
  */
-static void handle_token(lib_entry_t *entry, CK_SLOT_ID slot)
+static bool handle_token(lib_entry_t *entry, CK_SLOT_ID slot,
+						 CK_TOKEN_INFO *out)
 {
 	CK_TOKEN_INFO info;
 	CK_RV rv;
@@ -117,7 +118,11 @@ static void handle_token(lib_entry_t *entry, CK_SLOT_ID slot)
 	if (rv != CKR_OK)
 	{
 		DBG1(DBG_CFG, "C_GetTokenInfo failed: %N", ck_rv_names, rv);
-		return;
+		return FALSE;
+	}
+	if (out)
+	{	/* create a copy before strings are trimmed for the log message below */
+		*out = info;
 	}
 	pkcs11_library_trim(info.label, sizeof(info.label));
 	pkcs11_library_trim(info.manufacturerID, sizeof(info.manufacturerID));
@@ -126,6 +131,7 @@ static void handle_token(lib_entry_t *entry, CK_SLOT_ID slot)
 		 info.label, info.manufacturerID, info.model);
 
 	print_mechs(entry, slot);
+	return TRUE;
 }
 
 /**
@@ -146,12 +152,16 @@ static void handle_slot(lib_entry_t *entry, CK_SLOT_ID slot, bool hot)
 	pkcs11_library_trim(info.slotDescription, sizeof(info.slotDescription));
 	if (info.flags & CKF_TOKEN_PRESENT)
 	{
+		CK_TOKEN_INFO token;
+		bool found_token;
+
 		DBG1(DBG_CFG, "  found token in slot '%s':%lu (%s)",
 			 entry->lib->get_name(entry->lib), slot, info.slotDescription);
-		handle_token(entry, slot);
+		found_token = handle_token(entry, slot, &token);
 		if (hot)
 		{
-			entry->this->cb(entry->this->data, entry->lib, slot, TRUE);
+			entry->this->cb(entry->this->data, entry->lib, slot,
+							found_token ? &token : NULL, TRUE);
 		}
 	}
 	else
@@ -160,7 +170,7 @@ static void handle_slot(lib_entry_t *entry, CK_SLOT_ID slot, bool hot)
 			 entry->lib->get_name(entry->lib), slot, info.slotDescription);
 		if (hot)
 		{
-			entry->this->cb(entry->this->data, entry->lib, slot, FALSE);
+			entry->this->cb(entry->this->data, entry->lib, slot, NULL, FALSE);
 		}
 	}
 }

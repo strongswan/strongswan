@@ -1,4 +1,5 @@
 /*
+ * Copyright (C) 2026 Tobias Brunner
  * Copyright (C) 2010 Martin Willi
  *
  * Copyright (C) secunet Security Networks AG
@@ -53,6 +54,27 @@ struct pkcs11_creds_t {
 	CK_SLOT_ID (*get_slot)(pkcs11_creds_t *this);
 
 	/**
+	 * Check if the given token information matches the one this set was
+	 * created for.
+	 *
+	 * @param token	token information to check
+	 * @return		TRUE if matching, FALSE if not or \p token is NULL
+	 */
+	bool (*is_token)(pkcs11_creds_t *this, CK_TOKEN_INFO *token);
+
+	/**
+	 * Replace the certificates with those in the given set unless they are
+	 * for the same token.
+	 *
+	 * The other set must not be registered.  If the token information is
+	 * different, this set gets the current certificates assigned.
+	 *
+	 * @param other	credential set to get certificates from
+	 * @return		TRUE if the tokens were different and certs got replaced
+	 */
+	bool (*update)(pkcs11_creds_t *this, pkcs11_creds_t *other);
+
+	/**
 	 * Destroy a pkcs11_creds_t.
 	 */
 	void (*destroy)(pkcs11_creds_t *this);
@@ -63,8 +85,11 @@ struct pkcs11_creds_t {
  *
  * @param p11			loaded PKCS#11 library
  * @param slot			slot of the token we hand out credentials
+ * @param token			token information (if NULL, queried from slot)
+ * @return				credential set, NULL on failure to get token info/certs
  */
-pkcs11_creds_t *pkcs11_creds_create(pkcs11_library_t *p11, CK_SLOT_ID slot);
+pkcs11_creds_t *pkcs11_creds_create(pkcs11_library_t *p11, CK_SLOT_ID slot,
+									CK_TOKEN_INFO *token);
 
 /**
  * Load a specific certificate from a token.
