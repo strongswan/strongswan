@@ -70,12 +70,40 @@ struct private_pkcs11_plugin_t {
 };
 
 /**
+ * Look for a credential set and optionally remove it.
+ * The mutex has to be locked when calling this.
+ */
+static pkcs11_creds_t *find_creds(private_pkcs11_plugin_t *this,
+								  pkcs11_library_t *p11, CK_SLOT_ID slot,
+								  bool remove)
+{
+	enumerator_t *enumerator;
+	pkcs11_creds_t *creds, *found = NULL;
+
+	enumerator = this->creds->create_enumerator(this->creds);
+	while (enumerator->enumerate(enumerator, &creds))
+	{
+		if (creds->get_library(creds) == p11 &&
+			creds->get_slot(creds) == slot)
+		{
+			found = creds;
+			if (remove)
+			{
+				this->creds->remove_at(this->creds, enumerator);
+			}
+			break;
+		}
+	}
+	enumerator->destroy(enumerator);
+	return found;
+}
+
+/**
  * Token event callback function
  */
 static void token_event_cb(private_pkcs11_plugin_t *this, pkcs11_library_t *p11,
 						   CK_SLOT_ID slot, bool add)
 {
-	enumerator_t *enumerator;
 	pkcs11_creds_t *creds, *found = NULL;
 
 	this->handle_events_lock->read_lock(this->handle_events_lock);
@@ -85,31 +113,37 @@ static void token_event_cb(private_pkcs11_plugin_t *this, pkcs11_library_t *p11,
 								"%s.plugins.pkcs11.modules.%s.load_certs",
 								TRUE, lib->ns, p11->get_name(p11)))
 		{
-			creds = pkcs11_creds_create(p11, slot);
-			if (creds)
+			/* ignore the event for an already active slot */
+			this->mutex->lock(this->mutex);
+			found = find_creds(this, p11, slot, FALSE);
+			this->mutex->unlock(this->mutex);
+
+			if (!found)
 			{
-				this->mutex->lock(this->mutex);
-				this->creds->insert_last(this->creds, creds);
-				lib->credmgr->add_set(lib->credmgr, &creds->set);
-				this->mutex->unlock(this->mutex);
+				creds = pkcs11_creds_create(p11, slot);
+				if (creds)
+				{
+					this->mutex->lock(this->mutex);
+					/* check again to avoid duplicates if there are multiple
+					 * concurrent calls to this function (e.g. via reload()) */
+					if (!find_creds(this, p11, slot, FALSE))
+					{
+						this->creds->insert_last(this->creds, creds);
+						lib->credmgr->add_set(lib->credmgr, &creds->set);
+					}
+					else
+					{
+						creds->destroy(creds);
+					}
+					this->mutex->unlock(this->mutex);
+				}
 			}
 		}
 	}
 	else if (this->handle_events)
 	{
 		this->mutex->lock(this->mutex);
-		enumerator = this->creds->create_enumerator(this->creds);
-		while (enumerator->enumerate(enumerator, &creds))
-		{
-			if (creds->get_library(creds) == p11 &&
-				creds->get_slot(creds) == slot)
-			{
-				found = creds;
-				this->creds->remove_at(this->creds, enumerator);
-				break;
-			}
-		}
-		enumerator->destroy(enumerator);
+		found = find_creds(this, p11, slot, TRUE);
 		this->mutex->unlock(this->mutex);
 
 		if (found)
