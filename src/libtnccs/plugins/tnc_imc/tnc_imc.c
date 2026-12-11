@@ -179,8 +179,16 @@ METHOD(imc_t, set_message_types, void,
 
 		for (i = 0; i < type_count; i++)
 		{
-			vid = (supported_types[i] >> 8) & TNC_VENDORID_ANY;
-			subtype = supported_types[i] & TNC_SUBTYPE_ANY;
+			this->supported_vids[i] = (supported_types[i] >> 8) &
+									  TNC_VENDORID_ANY;
+			this->supported_subtypes[i] = supported_types[i] &
+										  TNC_SUBTYPE_ANY;
+		}
+
+		for (i = 0; i < type_count; i++)
+		{
+			vid = this->supported_vids[i];
+			subtype = this->supported_subtypes[i];
 
 			pa_subtype_names = get_pa_subtype_names(vid);
 			if (pa_subtype_names)
@@ -200,9 +208,6 @@ METHOD(imc_t, set_message_types, void,
 			}
 			pos += written;
 			len -= written;
-
-			this->supported_vids[i] = vid;
-			this->supported_subtypes[i] = subtype;
 		}
 	}
 	*pos = '\0';
@@ -284,7 +289,11 @@ METHOD(imc_t, type_supported, bool,
 {
 	TNC_VendorID vid;
 	TNC_MessageSubtype subtype;
+	bool found = FALSE;
 	int i;
+
+	/* lock the imc_t instance */
+	this->mutex->lock(this->mutex);
 
 	for (i = 0; i < this->type_count; i++)
 	{
@@ -295,10 +304,15 @@ METHOD(imc_t, type_supported, bool,
 			(vid == msg_vid && (subtype == TNC_SUBTYPE_ANY ||
 			 subtype == msg_subtype)))
 		{
-			return TRUE;
+			found = TRUE;
+			break;
 		}
 	}
-	return FALSE;
+
+	/* unlock the imc_t instance */
+	this->mutex->unlock(this->mutex);
+
+	return found;
 }
 
 METHOD(imc_t, destroy, void,
