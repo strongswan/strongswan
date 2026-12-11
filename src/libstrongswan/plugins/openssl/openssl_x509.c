@@ -206,8 +206,12 @@ struct private_openssl_x509_t {
 /**
  * Convert a GeneralName to an identification_t.
  */
-static identification_t *general_name2id(GENERAL_NAME *name)
+static identification_t *general_name2id(GENERAL_NAME *name, bool *unsupported)
 {
+	if (unsupported)
+	{
+		*unsupported = FALSE;
+	}
 	if (!name)
 	{
 		return NULL;
@@ -246,18 +250,28 @@ static identification_t *general_name2id(GENERAL_NAME *name)
 			}
 			return NULL;
 		}
-		case GEN_DIRNAME :
+		case GEN_DIRNAME:
 			return openssl_x509_name2id(name->d.directoryName);
 		case GEN_OTHERNAME:
-			if (OBJ_obj2nid(name->d.otherName->type_id) == NID_ms_upn &&
-				name->d.otherName->value->type == V_ASN1_UTF8STRING)
+			if (OBJ_obj2nid(name->d.otherName->type_id) == NID_ms_upn)
 			{
-				return identification_create_from_encoding(ID_RFC822_ADDR,
+				if (name->d.otherName->value->type == V_ASN1_UTF8STRING)
+				{
+					return identification_create_from_encoding(ID_RFC822_ADDR,
 							openssl_asn1_str2chunk(
 								name->d.otherName->value->value.utf8string));
+				}
+			}
+			else if (unsupported)
+			{
+				*unsupported = TRUE;
 			}
 			return NULL;
 		default:
+			if (unsupported)
+			{
+				*unsupported = TRUE;
+			}
 			return NULL;
 	}
 }
@@ -660,24 +674,28 @@ static private_openssl_x509_t *create_empty()
 }
 
 /**
- * Parse a GENERAL_NAMES structure into a list of identities
+ * Parse a GENERAL_NAMES structure into a list of identities, names of
+ * unsupported types are skipped unless strict is TRUE, malformed names always
+ * cause a failure
  */
-bool openssl_parse_generalNames(GENERAL_NAMES *names, linked_list_t *list)
+bool openssl_parse_generalNames(GENERAL_NAMES *names, linked_list_t *list,
+								bool strict)
 {
 	GENERAL_NAME *name;
 	identification_t *id;
 	int i, num;
+	bool unsupported;
 
 	num = sk_GENERAL_NAME_num(names);
 	for (i = 0; i < num; i++)
 	{
 		name = sk_GENERAL_NAME_value(names, i);
-		id = general_name2id(name);
+		id = general_name2id(name, &unsupported);
 		if (id)
 		{
 			list->insert_last(list, id);
 		}
-		else
+		else if (strict || !unsupported)
 		{
 			return FALSE;
 		}
@@ -698,7 +716,9 @@ static bool parse_generalNames_ext(linked_list_t *list,
 	{
 		return FALSE;
 	}
-	if (!openssl_parse_generalNames(names, list))
+	/* a critical extension we can't fully process must cause a failure */
+	if (!openssl_parse_generalNames(names, list,
+									X509_EXTENSION_get_critical(ext)))
 	{
 		sk_GENERAL_NAME_pop_free(names, GENERAL_NAME_free);
 		return FALSE;
@@ -843,7 +863,8 @@ bool openssl_parse_crlDistributionPoints(X509_EXTENSION *ext,
 				for (j = 0; j < name_num; j++)
 				{
 					id = general_name2id(sk_GENERAL_NAME_value(
-											cdp->distpoint->name.fullname, j));
+											cdp->distpoint->name.fullname, j),
+										 NULL);
 					if (id)
 					{
 						len = asprintf(&uri, "%Y", id);
@@ -860,7 +881,8 @@ bool openssl_parse_crlDistributionPoints(X509_EXTENSION *ext,
 								for (k = 0; k < issuer_num; k++)
 								{
 									issuer = general_name2id(
-										sk_GENERAL_NAME_value(cdp->CRLissuer, k));
+										sk_GENERAL_NAME_value(cdp->CRLissuer, k),
+										NULL);
 									if (issuer)
 									{
 										INIT(entry,
@@ -926,7 +948,7 @@ static bool parse_authorityInfoAccess_ext(private_openssl_x509_t *this,
 		{
 			if (openssl_asn1_known_oid(desc->method) == OID_OCSP)
 			{
-				id = general_name2id(desc->location);
+				id = general_name2id(desc->location, NULL);
 				if (id)
 				{
 					len = asprintf(&uri, "%Y", id);
@@ -1047,7 +1069,7 @@ static bool parse_generalSubtrees(linked_list_t *list,
 	for	(i = 0; i < sk_GENERAL_SUBTREE_num(subtrees); i++)
 	{
 		subtree = sk_GENERAL_SUBTREE_value(subtrees, i);
-		id = general_name2id(subtree->base);
+		id = general_name2id(subtree->base, NULL);
 		if (id)
 		{
 			list->insert_last(list, id);
