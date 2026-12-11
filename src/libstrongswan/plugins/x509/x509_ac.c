@@ -179,7 +179,7 @@ static chunk_t ASN1_noRevAvail_ext = chunk_from_chars(
  * declaration of function implemented in x509_cert.c
  */
 extern bool x509_parse_generalNames(chunk_t blob, int level0, bool implicit,
-									linked_list_t *list);
+									linked_list_t *list, bool strict);
 /**
  * parses a directoryName
  */
@@ -189,7 +189,7 @@ static bool parse_directoryName(chunk_t blob, int level, bool implicit,
 	linked_list_t *list;
 
 	list = linked_list_create();
-	if (!x509_parse_generalNames(blob, level, implicit, list))
+	if (!x509_parse_generalNames(blob, level, implicit, list, TRUE))
 	{
 		list->destroy_offset(list, offsetof(identification_t, destroy));
 		return FALSE;

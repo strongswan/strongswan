@@ -660,9 +660,32 @@ static private_openssl_x509_t *create_empty()
 }
 
 /**
- * Parse a GENERAL_NAMES structure into a list of identities
+ * Check if we can convert the type of the given GENERAL_NAME to an identity
  */
-bool openssl_parse_generalNames(GENERAL_NAMES *names, linked_list_t *list)
+static bool general_name_supported(GENERAL_NAME *name)
+{
+	switch (name->type)
+	{
+		case GEN_EMAIL:
+		case GEN_DNS:
+		case GEN_URI:
+		case GEN_IPADD:
+		case GEN_DIRNAME:
+			return TRUE;
+		case GEN_OTHERNAME:
+			return OBJ_obj2nid(name->d.otherName->type_id) == NID_ms_upn;
+		default:
+			return FALSE;
+	}
+}
+
+/**
+ * Parse a GENERAL_NAMES structure into a list of identities, names of
+ * unsupported types are skipped unless strict is TRUE, malformed names always
+ * cause a failure
+ */
+bool openssl_parse_generalNames(GENERAL_NAMES *names, linked_list_t *list,
+								bool strict)
 {
 	GENERAL_NAME *name;
 	identification_t *id;
@@ -677,7 +700,7 @@ bool openssl_parse_generalNames(GENERAL_NAMES *names, linked_list_t *list)
 		{
 			list->insert_last(list, id);
 		}
-		else
+		else if (strict || general_name_supported(name))
 		{
 			return FALSE;
 		}
@@ -698,7 +721,9 @@ static bool parse_generalNames_ext(linked_list_t *list,
 	{
 		return FALSE;
 	}
-	if (!openssl_parse_generalNames(names, list))
+	/* a critical extension we can't fully process must cause a failure */
+	if (!openssl_parse_generalNames(names, list,
+									X509_EXTENSION_get_critical(ext)))
 	{
 		sk_GENERAL_NAME_pop_free(names, GENERAL_NAME_free);
 		return FALSE;

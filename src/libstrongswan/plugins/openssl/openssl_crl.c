@@ -172,7 +172,8 @@ typedef struct {
  */
 bool openssl_parse_crlDistributionPoints(X509_EXTENSION *ext,
 										 linked_list_t *list);
-bool openssl_parse_generalNames(GENERAL_NAMES *names, linked_list_t *list);
+bool openssl_parse_generalNames(GENERAL_NAMES *names, linked_list_t *list,
+								bool strict);
 
 METHOD(enumerator_t, crl_enumerate, bool,
 	crl_enumerator_t *this, va_list args)
@@ -586,7 +587,7 @@ static bool parse_idp_ext(private_openssl_crl_t *this, X509_EXTENSION *ext)
 		{
 			uris = linked_list_create();
 			if (!openssl_parse_generalNames(idpd->distpoint->name.fullname,
-											uris))
+											uris, TRUE))
 			{
 				uris->destroy_offset(uris, offsetof(identification_t, destroy));
 				goto error;
