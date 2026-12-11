@@ -188,9 +188,10 @@ METHOD(pa_tnc_attr_t, process, status_t,
 		this->offset = ITA_ATTR_SYMLINKS_SIZE;
 		this->value = reader->peek(reader);
 		reader->destroy(reader);
+
+		this->symlinks = pts_symlinks_create();
 	}
 
-	this->symlinks = pts_symlinks_create();
 	reader = bio_reader_create(this->value);
 
 	while (this->count)
