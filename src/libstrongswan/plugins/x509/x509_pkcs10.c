@@ -112,7 +112,7 @@ struct private_x509_pkcs10_t {
  * Imported from x509_cert.c
  */
 extern bool x509_parse_generalNames(chunk_t blob, int level0, bool implicit,
-									linked_list_t *list);
+									linked_list_t *list, bool strict);
 extern chunk_t x509_build_subjectAltNames(linked_list_t *list);
 
 extern bool x509_parse_eku_extension(chunk_t blob, int level0, x509_flag_t *flags);
@@ -456,7 +456,7 @@ static bool parse_extension_request(private_x509_pkcs10_t *this, chunk_t blob, i
 				{
 					case OID_SUBJECT_ALT_NAME:
 						if (!x509_parse_generalNames(object, level, FALSE,
-													 this->subjectAltNames))
+													 this->subjectAltNames, TRUE))
 						{
 							goto end;
 						}
