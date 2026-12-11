@@ -1,4 +1,5 @@
 /*
+ * Copyright (C) 2026 Tobias Brunner
  * Copyright (C) 2010 Martin Willi
  *
  * Copyright (C) secunet Security Networks AG
@@ -19,6 +20,7 @@
 
 #include <utils/debug.h>
 #include <collections/linked_list.h>
+#include <threading/rwlock.h>
 
 typedef struct private_pkcs11_creds_t private_pkcs11_creds_t;
 
@@ -43,6 +45,11 @@ struct private_pkcs11_creds_t {
 	CK_SLOT_ID slot;
 
 	/**
+	 * Token information
+	 */
+	CK_TOKEN_INFO token;
+
+	/**
 	 * List of trusted certificates
 	 */
 	linked_list_t *trusted;
@@ -51,7 +58,24 @@ struct private_pkcs11_creds_t {
 	 * List of untrusted certificates
 	 */
 	linked_list_t *untrusted;
+
+	/**
+	 * Lock to access certificates and token information
+	 */
+	rwlock_t *lock;
 };
+
+/**
+ * Compare the stable fields of two tokens.
+ */
+static bool token_info_matches(CK_TOKEN_INFO *a, CK_TOKEN_INFO *b)
+{
+	return memeq(a->serialNumber, b->serialNumber, sizeof(a->serialNumber)) &&
+		   memeq(a->label, b->label, sizeof(a->label)) &&
+		   memeq(a->manufacturerID, b->manufacturerID,
+				 sizeof(a->manufacturerID)) &&
+		   memeq(a->model, b->model, sizeof(a->model));
+}
 
 /**
  * Find certificates, optionally trusted
@@ -184,25 +208,39 @@ CALLBACK(certs_filter, bool,
 	return FALSE;
 }
 
+CALLBACK(destroy_list, void,
+	linked_list_t *list)
+{
+	list->destroy_offset(list, offsetof(certificate_t, destroy));
+}
+
 METHOD(credential_set_t, create_cert_enumerator, enumerator_t*,
 	private_pkcs11_creds_t *this, certificate_type_t cert, key_type_t key,
 	identification_t *id, bool trusted)
 {
 	enumerator_t *inner;
+	linked_list_t *list;
 
 	if (cert != CERT_X509 && cert != CERT_ANY)
 	{
 		return NULL;
 	}
+	this->lock->read_lock(this->lock);
 	if (trusted)
 	{
-		inner = this->trusted->create_enumerator(this->trusted);
+		list = this->trusted;
 	}
 	else
 	{
-		inner = this->untrusted->create_enumerator(this->untrusted);
+		list = this->untrusted;
 	}
-	return enumerator_create_filter(inner, certs_filter, id, NULL);
+	list = list->clone_offset(list, offsetof(certificate_t, get_ref));
+	this->lock->unlock(this->lock);
+
+	inner = list->create_enumerator(list);
+	return enumerator_create_cleaner(
+				enumerator_create_filter(inner, certs_filter, id, NULL),
+				destroy_list, list);
 }
 
 METHOD(pkcs11_creds_t, get_library, pkcs11_library_t*,
@@ -217,6 +255,42 @@ METHOD(pkcs11_creds_t, get_slot, CK_SLOT_ID,
 	return this->slot;
 }
 
+METHOD(pkcs11_creds_t, is_token, bool,
+	private_pkcs11_creds_t *this, CK_TOKEN_INFO *token)
+{
+	bool match;
+
+	this->lock->read_lock(this->lock);
+	match = token && token_info_matches(&this->token, token);
+	this->lock->unlock(this->lock);
+	return match;
+}
+
+METHOD(pkcs11_creds_t, update, bool,
+	private_pkcs11_creds_t *this, pkcs11_creds_t *other_pub)
+{
+	private_pkcs11_creds_t *other = (private_pkcs11_creds_t*)other_pub;
+	linked_list_t *trusted, *untrusted;
+
+	this->lock->write_lock(this->lock);
+	if (token_info_matches(&this->token, &other->token))
+	{
+		this->lock->unlock(this->lock);
+		return FALSE;
+	}
+	trusted = this->trusted;
+	untrusted = this->untrusted;
+
+	this->trusted = other->trusted;
+	this->untrusted = other->untrusted;
+	this->token = other->token;
+
+	other->trusted = trusted;
+	other->untrusted = untrusted;
+	this->lock->unlock(this->lock);
+	return TRUE;
+}
+
 METHOD(pkcs11_creds_t, destroy, void,
 	private_pkcs11_creds_t *this)
 {
@@ -224,15 +298,18 @@ METHOD(pkcs11_creds_t, destroy, void,
 								offsetof(certificate_t, destroy));
 	this->untrusted->destroy_offset(this->untrusted,
 								offsetof(certificate_t, destroy));
+	this->lock->destroy(this->lock);
 	free(this);
 }
 
 /**
  * See header
  */
-pkcs11_creds_t *pkcs11_creds_create(pkcs11_library_t *p11, CK_SLOT_ID slot)
+pkcs11_creds_t *pkcs11_creds_create(pkcs11_library_t *p11, CK_SLOT_ID slot,
+									CK_TOKEN_INFO *token)
 {
 	private_pkcs11_creds_t *this;
+	CK_RV rv;
 
 	INIT(this,
 		.public = {
@@ -245,13 +322,31 @@ pkcs11_creds_t *pkcs11_creds_create(pkcs11_library_t *p11, CK_SLOT_ID slot)
 			},
 			.get_library = _get_library,
 			.get_slot = _get_slot,
+			.is_token = _is_token,
+			.update = _update,
 			.destroy = _destroy,
 		},
 		.lib = p11,
 		.slot = slot,
 		.trusted = linked_list_create(),
 		.untrusted = linked_list_create(),
+		.lock = rwlock_create(RWLOCK_TYPE_DEFAULT),
 	);
+
+	if (token)
+	{
+		this->token = *token;
+	}
+	else
+	{
+		rv = p11->f->C_GetTokenInfo(slot, &this->token);
+		if (rv != CKR_OK)
+		{
+			DBG1(DBG_CFG, "C_GetTokenInfo failed: %N", ck_rv_names, rv);
+			destroy(this);
+			return NULL;
+		}
+	}
 
 	if (!load_certificates(this))
 	{
