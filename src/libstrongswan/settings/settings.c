@@ -40,8 +40,8 @@ typedef struct private_settings_t private_settings_t;
 /**
  * Parse functions provided by the generated parser.
  */
-bool settings_parser_parse_file(section_t *root, char *name);
-bool settings_parser_parse_string(section_t *root, char *settings);
+status_t settings_parser_parse_file(section_t *root, char *name);
+status_t settings_parser_parse_string(section_t *root, char *settings);
 
 /**
  * Buffer size for complete key name/pattern when looking up settings.
@@ -964,27 +964,36 @@ METHOD(settings_t, add_fallback, void,
 
 /**
  * Load settings from files matching the given file pattern or from a string.
- * All files (even included ones) have to be loaded successfully.
+ * All files (even included ones) have to be loaded successfully.  A detailed
+ * status code is optionally returned.
  */
-static section_t *load_internal(char *pattern, bool string)
+static section_t *load_internal(char *pattern, bool string, status_t *status)
 {
 	section_t *section;
-	bool loaded;
+	status_t result;
 
+	if (status)
+	{
+		*status = SUCCESS;
+	}
 	if (pattern == NULL || !pattern[0])
 	{
 		return settings_section_create(NULL);
 	}
 
 	section = settings_section_create(NULL);
-	loaded = string ? settings_parser_parse_string(section, pattern) :
+	result = string ? settings_parser_parse_string(section, pattern) :
 					  settings_parser_parse_file(section, pattern);
-	if (!loaded)
+	if (result == SUCCESS)
 	{
-		settings_section_destroy(section, NULL);
-		section = NULL;
+		return section;
 	}
-	return section;
+	else if (status)
+	{
+		*status = result;
+	}
+	settings_section_destroy(section, NULL);
+	return NULL;
 }
 
 /**
@@ -1008,14 +1017,15 @@ static bool extend_section(private_settings_t *this, section_t *parent,
 }
 
 METHOD(settings_t, load_files, bool,
-	private_settings_t *this, char *pattern, bool merge)
+	private_settings_t *this, char *pattern, bool merge, bool ignore_missing)
 {
 	section_t *section;
+	status_t status;
 
-	section = load_internal(pattern, FALSE);
+	section = load_internal(pattern, FALSE, &status);
 	if (!section)
 	{
-		return FALSE;
+		return ignore_missing && status == NOT_FOUND;
 	}
 
 	this->lock->write_lock(this->lock);
@@ -1028,7 +1038,7 @@ METHOD(settings_t, load_files_section, bool,
 	section_t *section, *parent;
 	va_list args;
 
-	section = load_internal(pattern, FALSE);
+	section = load_internal(pattern, FALSE, NULL);
 	if (!section)
 	{
 		return FALSE;
@@ -1048,7 +1058,7 @@ METHOD(settings_t, load_string, bool,
 {
 	section_t *section;
 
-	section = load_internal(settings, TRUE);
+	section = load_internal(settings, TRUE, NULL);
 	if (!section)
 	{
 		return FALSE;
@@ -1064,7 +1074,7 @@ METHOD(settings_t, load_string_section, bool,
 	section_t *section, *parent;
 	va_list args;
 
-	section = load_internal(settings, TRUE);
+	section = load_internal(settings, TRUE, NULL);
 	if (!section)
 	{
 		return FALSE;
@@ -1153,7 +1163,7 @@ settings_t *settings_create(char *file)
 {
 	private_settings_t *this = settings_create_base();
 
-	load_files(this, file, FALSE);
+	load_files(this, file, FALSE, TRUE);
 
 	return &this->public;
 }

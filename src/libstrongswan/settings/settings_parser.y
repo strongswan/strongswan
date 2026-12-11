@@ -39,7 +39,7 @@ char *settings_parser_get_text(void *scanner);
 int settings_parser_get_leng(void *scanner);
 int settings_parser_get_lineno(void *scanner);
 /* Custom functions in lexer */
-bool settings_parser_open_next_file(parser_helper_t *ctx);
+bool settings_parser_open_next_file(parser_helper_t *ctx, status_t *status);
 bool settings_parser_load_string(parser_helper_t *ctx, const char *content);
 
 /**
@@ -288,11 +288,11 @@ static void add_references(parser_helper_t *ctx, array_t *references)
  * Parse the given file and add all sections and key/value pairs to the
  * given section.
  */
-bool settings_parser_parse_file(section_t *root, char *name)
+status_t settings_parser_parse_file(section_t *root, char *name)
 {
 	parser_helper_t *helper;
 	array_t *sections = NULL;
-	bool success = FALSE;
+	status_t result = FAILED, status;
 
 	array_insert_create(&sections, ARRAY_TAIL, root);
 	helper = parser_helper_create(sections);
@@ -301,12 +301,24 @@ bool settings_parser_parse_file(section_t *root, char *name)
 	{
 		helper->destroy(helper);
 		array_destroy(sections);
-		return FALSE;
+		return FAILED;
 	}
 	helper->file_include(helper, name);
-	if (!settings_parser_open_next_file(helper))
+	if (!settings_parser_open_next_file(helper, &status))
 	{
-		if (lib->conf && streq(name, lib->conf))
+		result = status;
+		if (status == NOT_FOUND)
+		{
+			if (lib->conf && streq(name, lib->conf))
+			{
+				DBG2(DBG_CFG, "'%s' does not exist", name);
+			}
+			else
+			{
+				DBG1(DBG_CFG, "'%s' does not exist", name);
+			}
+		}
+		else if (lib->conf && streq(name, lib->conf))
 		{
 			DBG2(DBG_CFG, "failed to open config file '%s'", name);
 		}
@@ -322,27 +334,31 @@ bool settings_parser_parse_file(section_t *root, char *name)
 			yydebug = 1;
 			settings_parser_set_debug(1, helper->scanner);
 		}
-		success = yyparse(helper) == 0;
-		if (!success)
+		if (yyparse(helper) == 0)
+		{
+			result = SUCCESS;
+		}
+		else
 		{
 			DBG1(DBG_CFG, "invalid config file '%s'", name);
+			result = PARSE_ERROR;
 		}
 	}
 	array_destroy(sections);
 	settings_parser_lex_destroy(helper->scanner);
 	helper->destroy(helper);
-	return success;
+	return result;
 }
 
 /**
  * Parse the given string and add all sections and key/value pairs to the
  * given section.
  */
-bool settings_parser_parse_string(section_t *root, char *settings)
+status_t settings_parser_parse_string(section_t *root, char *settings)
 {
 	parser_helper_t *helper;
 	array_t *sections = NULL;
-	bool success = FALSE;
+	status_t status = SUCCESS;
 
 	array_insert_create(&sections, ARRAY_TAIL, root);
 	helper = parser_helper_create(sections);
@@ -351,7 +367,7 @@ bool settings_parser_parse_string(section_t *root, char *settings)
 	{
 		helper->destroy(helper);
 		array_destroy(sections);
-		return FALSE;
+		return FAILED;
 	}
 	settings_parser_load_string(helper, settings);
 	if (getenv("DEBUG_SETTINGS_PARSER"))
@@ -359,13 +375,13 @@ bool settings_parser_parse_string(section_t *root, char *settings)
 		yydebug = 1;
 		settings_parser_set_debug(1, helper->scanner);
 	}
-	success = yyparse(helper) == 0;
-	if (!success)
+	if (yyparse(helper) != 0)
 	{
 		DBG1(DBG_CFG, "failed to parse settings '%s'", settings);
+		status = FAILED;
 	}
 	array_destroy(sections);
 	settings_parser_lex_destroy(helper->scanner);
 	helper->destroy(helper);
-	return success;
+	return status;
 }

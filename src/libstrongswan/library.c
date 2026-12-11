@@ -414,7 +414,7 @@ bool library_init(char *settings, const char *namespace)
 
 	this->public.settings = settings_create(NULL);
 	if (!this->public.settings->load_files(this->public.settings,
-										   this->public.conf, FALSE))
+										   this->public.conf, FALSE, TRUE))
 	{
 		DBG1(DBG_LIB, "abort initialization due to invalid configuration");
 		this->init_failed = TRUE;

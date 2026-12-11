@@ -173,7 +173,7 @@ bool conf_parser_open_next_file(parser_helper_t *ctx)
 {
 	FILE *file;
 
-	file = ctx->file_next(ctx);
+	file = ctx->file_next(ctx, NULL);
 	if (!file)
 	{
 		return FALSE;

@@ -19,6 +19,7 @@
 #include <stdarg.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <errno.h>
 
 #include "parser_helper.h"
 
@@ -58,6 +59,11 @@ struct parser_helper_file_t {
 	FILE *file;
 
 	/**
+	 * Whether a matching path existed but could not be opened/read.
+	 */
+	bool failed;
+
+	/**
 	 * Enumerator of paths matching the most recent inclusion pattern.
 	 */
 	enumerator_t *matches;
@@ -93,7 +99,7 @@ static parser_helper_file_t *current_file(private_parser_helper_t *this)
 }
 
 METHOD(parser_helper_t, file_next, FILE*,
-	private_parser_helper_t *this)
+	private_parser_helper_t *this, status_t *status)
 {
 	parser_helper_file_t *file, *next;
 	struct stat st;
@@ -116,17 +122,39 @@ METHOD(parser_helper_t, file_next, FILE*,
 				.file = fopen(name, "r"),
 			);
 
-			if (next->file && fstat(fileno(next->file), &st) == 0 &&
-				S_ISREG(st.st_mode))
+			if (!next->file && errno != ENOENT && errno != ENOTDIR)
 			{
-				array_insert(this->files, ARRAY_TAIL, next);
-				return next->file;
+				file->failed = TRUE;
+			}
+			else if (next->file)
+			{
+				if (fstat(fileno(next->file), &st) == 0 && S_ISREG(st.st_mode))
+				{
+					array_insert(this->files, ARRAY_TAIL, next);
+					if (status)
+					{
+						*status = SUCCESS;
+					}
+					return next->file;
+				}
+				file->failed = TRUE;
 			}
 			PARSER_DBG2(&this->public, "unable to open '%s'", name);
 			parser_helper_file_destroy(next);
 		}
 		file->matches->destroy(file->matches);
 		file->matches = NULL;
+	}
+	if (status)
+	{
+		if (file->name)
+		{
+			*status = NEED_MORE;
+		}
+		else
+		{
+			*status = file->failed ? FAILED : NOT_FOUND;
+		}
 	}
 	return NULL;
 }
@@ -138,10 +166,12 @@ METHOD(parser_helper_t, file_include, void,
 	char pat[PATH_MAX];
 
 	array_get(this->files, ARRAY_TAIL, &file);
+	file->failed = FALSE;
 	if (!pattern || !*pattern)
 	{
 		PARSER_DBG1(&this->public, "no include pattern specified, ignored");
 		file->matches = enumerator_create_empty();
+		file->failed = TRUE;
 		return;
 	}
 
@@ -151,6 +181,7 @@ METHOD(parser_helper_t, file_include, void,
 		{
 			PARSER_DBG1(&this->public, "include pattern too long, ignored");
 			file->matches = enumerator_create_empty();
+			file->failed = TRUE;
 			return;
 		}
 	}
@@ -163,15 +194,32 @@ METHOD(parser_helper_t, file_include, void,
 			PARSER_DBG1(&this->public, "include pattern too long, ignored");
 			free(dir);
 			file->matches = enumerator_create_empty();
+			file->failed = TRUE;
 			return;
 		}
 		free(dir);
 	}
 
-	file->matches = enumerator_create_glob(pat);
-	if (!file->matches)
-	{	/* if glob(3) is not available, try to load pattern directly */
+	if (!strpbrk(pattern, "*?["))
+	{	/* no need to use glob(3) for plain paths, which allows distinguishing
+		 * a missing file from an unreadable one via errno */
 		file->matches = enumerator_create_single(strdup(pat), free);
+	}
+	else
+	{
+		status_t status = SUCCESS;
+
+		file->matches = enumerator_create_glob(pat, &status);
+		if (!file->matches)
+		{	/* if glob(3) is not available, try to load pattern directly */
+			file->matches = enumerator_create_single(strdup(pat), free);
+		}
+		else if (status == FAILED)
+		{	/* don't use potentially partially expanded results */
+			file->matches->destroy(file->matches);
+			file->matches = enumerator_create_empty();
+			file->failed = TRUE;
+		}
 	}
 }
 

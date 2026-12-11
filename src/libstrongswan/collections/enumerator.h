@@ -137,7 +137,7 @@ enumerator_t* enumerator_create_directory(const char *path);
 	struct stat st;
 	enumerator_t *e;
 
-	e = enumerator_create_glob("/etc/ipsec.*.conf");
+	e = enumerator_create_glob("/etc/ipsec.*.conf", NULL);
 	if (e)
 	{
 		while (e->enumerate(e, &file, &st))
@@ -151,10 +151,14 @@ enumerator_t* enumerator_create_directory(const char *path);
 	}
    @endcode
  *
- * @param pattern	file pattern to match
- * @return 			the enumerator, NULL if not supported
+ * @param pattern		file pattern to match
+ * @param[out] status	optional status code: SUCCESS if enumerator created,
+ *						NOT_FOUND if nothing matched, FAILED if the pattern
+ *						could not be expanded, NOT_SUPPORTED if globbing is
+ *						not supported (NULL is returned)
+ * @return 				the enumerator, NULL if not supported
  */
-enumerator_t* enumerator_create_glob(const char *pattern);
+enumerator_t *enumerator_create_glob(const char *pattern, status_t *status);
 
 /**
  * Create an enumerator over tokens of a string.

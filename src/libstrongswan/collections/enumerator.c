@@ -243,13 +243,17 @@ METHOD(enumerator_t, enumerate_glob_enum, bool,
 /*
  * Described in header
  */
-enumerator_t* enumerator_create_glob(const char *pattern)
+enumerator_t *enumerator_create_glob(const char *pattern, status_t *status)
 {
 	glob_enum_t *this;
-	int status;
+	int ret;
 
 	if (!pattern)
 	{
+		if (status)
+		{
+			*status = NOT_FOUND;
+		}
 		return enumerator_create_empty();
 	}
 
@@ -261,15 +265,27 @@ enumerator_t* enumerator_create_glob(const char *pattern)
 		},
 	);
 
-	status = glob(pattern, GLOB_ERR, NULL, &this->glob);
-	if (status == GLOB_NOMATCH)
+	ret = glob(pattern, GLOB_ERR, NULL, &this->glob);
+	if (ret == GLOB_NOMATCH)
 	{
+		if (status)
+		{
+			*status = NOT_FOUND;
+		}
 		DBG1(DBG_LIB, "no files found matching '%s'", pattern);
 	}
-	else if (status != 0)
+	else if (ret != 0)
 	{
+		if (status)
+		{
+			*status = (errno == ENOENT || errno == ENOTDIR) ? NOT_FOUND : FAILED;
+		}
 		DBG1(DBG_LIB, "expanding file pattern '%s' failed: %s", pattern,
 			 strerror(errno));
+	}
+	else if (status)
+	{
+		*status = SUCCESS;
 	}
 	return &this->public;
 }
@@ -369,13 +385,17 @@ METHOD(enumerator_t, enumerate_glob_enum_first, bool,
 /*
  * Described in header
  */
-enumerator_t *enumerator_create_glob(const char *pattern)
+enumerator_t *enumerator_create_glob(const char *pattern, status_t *status)
 {
 	glob_enum_t *this;
 	WIN32_FIND_DATA data;
 
 	if (!pattern)
 	{
+		if (status)
+		{
+			*status = NOT_FOUND;
+		}
 		return enumerator_create_empty();
 	}
 
@@ -394,17 +414,29 @@ enumerator_t *enumerator_create_glob(const char *pattern)
 		if (GetLastError() == ERROR_FILE_NOT_FOUND ||
 			GetLastError() == ERROR_PATH_NOT_FOUND)
 		{
+			if (status)
+			{
+				*status = NOT_FOUND;
+			}
 			DBG1(DBG_LIB, "no files found matching '%s'", pattern);
 		}
 		else
 		{
+			if (status)
+			{
+				*status = FAILED;
+			}
 			DBG1(DBG_LIB, "FindFirstFile failed for pattern '%s' (%d)", pattern,
 				 GetLastError());
 		}
 		destroy_glob_enum(this);
 		return enumerator_create_empty();
 	}
-	else if (!combine_glob_path(this, &data))
+	if (status)
+	{
+		*status = SUCCESS;
+	}
+	if (!combine_glob_path(this, &data))
 	{	/* check the next file if we can't combine the path for the first one */
 		this->public.venumerate = _enumerate_glob_enum;
 	}
@@ -413,8 +445,12 @@ enumerator_t *enumerator_create_glob(const char *pattern)
 
 #else /* HAVE_GLOB_H */
 
-enumerator_t* enumerator_create_glob(const char *pattern)
+enumerator_t *enumerator_create_glob(const char *pattern, status_t *status)
 {
+	if (status)
+	{
+		*status = NOT_SUPPORTED;
+	}
 	return NULL;
 }
 

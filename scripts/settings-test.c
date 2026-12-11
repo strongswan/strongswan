@@ -27,7 +27,7 @@
 /**
  * Defined in libstrongswan but not part of the public API
  */
-bool settings_parser_parse_file(void *this, char *name);
+status_t settings_parser_parse_file(void *this, char *name);
 
 /**
  * Produce indentation for the given level

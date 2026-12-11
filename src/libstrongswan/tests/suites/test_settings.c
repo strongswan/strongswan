@@ -685,11 +685,11 @@ START_TEST(test_load_files)
 	val1 = settings->get_str(settings, "main.key1", NULL);
 	val2 = settings->get_str(settings, "main.sub1.key2", NULL);
 	/* loading the same file twice should not change anything, with... */
-	ck_assert(settings->load_files(settings, path, TRUE));
+	ck_assert(settings->load_files(settings, path, TRUE, FALSE));
 	ck_assert(val1 == settings->get_str(settings, "main.key1", NULL));
 	ck_assert(val2 == settings->get_str(settings, "main.sub1.key2", NULL));
 	/* ...or without merging */
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	ck_assert(val1 == settings->get_str(settings, "main.key1", NULL));
 	ck_assert(val2 == settings->get_str(settings, "main.sub1.key2", NULL));
 
@@ -697,7 +697,7 @@ START_TEST(test_load_files)
 	val2 = settings->get_str(settings, "main.key3", NULL);
 	val3 = settings->get_str(settings, "main.none", NULL);
 	/* only pointers for modified settings should change, but still be valid */
-	ck_assert(settings->load_files(settings, include1, FALSE));
+	ck_assert(settings->load_files(settings, include1, FALSE, FALSE));
 	ck_assert(val1 != settings->get_str(settings, "main.key2", NULL));
 	ck_assert_str_eq(val1, "val2");
 	ck_assert(val2 == settings->get_str(settings, "main.key3", NULL));
@@ -707,14 +707,56 @@ START_TEST(test_load_files)
 	settings->destroy(settings);
 	create_settings(contents);
 
-	ck_assert(settings->load_files(settings, include1, TRUE));
+	ck_assert(settings->load_files(settings, include1, TRUE, FALSE));
 	verify_include();
 
-	ck_assert(settings->load_files(settings, include2, FALSE));
+	ck_assert(settings->load_files(settings, include2, FALSE, FALSE));
 	verify_null("main.key1");
 	verify_string("v2", "key2");
 	verify_string("val", "sub1.key");
 	verify_null("main.sub1.key3");
+}
+END_TEST
+
+START_TEST(test_load_files_ignore_missing)
+{
+#ifdef WIN32
+static char *no_path = "C:\\Windows\\Temp\\strongswan-settings-does-not-exist";
+#else
+static char *no_path = "/tmp/strongswan-settings-does-not-exist";
+#endif
+	chunk_t contents = chunk_from_str(
+		"main {\n"
+		"	key1 = val1\n"
+		"	key2 = val2\n"
+		"	key3 = val3\n"
+		"	none = x\n"
+		"	sub1 {\n"
+		"		include = value\n"
+		"		key2 = v2\n"
+		"		sub1 {\n"
+		"			key = val\n"
+		"		}\n"
+		"	}\n"
+		"}");
+	char *val1, *val2;
+
+	create_settings(contents);
+
+	val1 = settings->get_str(settings, "main.key1", NULL);
+	val2 = settings->get_str(settings, "main.sub1.key2", NULL);
+	/* loading a non-existent file should not change anything, with... */
+	ck_assert(settings->load_files(settings, no_path, TRUE, TRUE));
+	ck_assert(val1 == settings->get_str(settings, "main.key1", NULL));
+	ck_assert(val2 == settings->get_str(settings, "main.sub1.key2", NULL));
+	/* ...or without merging */
+	ck_assert(settings->load_files(settings, no_path, FALSE, TRUE));
+	ck_assert(val1 == settings->get_str(settings, "main.key1", NULL));
+	ck_assert(val2 == settings->get_str(settings, "main.sub1.key2", NULL));
+	/* even if we enforce and fail */
+	ck_assert(!settings->load_files(settings, no_path, TRUE, FALSE));
+	ck_assert(val1 == settings->get_str(settings, "main.key1", NULL));
+	ck_assert(val2 == settings->get_str(settings, "main.sub1.key2", NULL));
 }
 END_TEST
 
@@ -789,13 +831,13 @@ START_TEST(test_order_kv)
 	verify_key_values(keys, values, "main");
 
 	/* the original order is maintained if the settings are merged */
-	ck_assert(settings->load_files(settings, include1, TRUE));
+	ck_assert(settings->load_files(settings, include1, TRUE, FALSE));
 	keys = linked_list_create_with_items("key1", "key2", "key3", "key0", NULL);
 	values = linked_list_create_with_items("val1", "val2", "val3", "val0", NULL);
 	verify_key_values(keys, values, "main");
 
 	/* but the new order is adopted if the settings are replaced */
-	ck_assert(settings->load_files(settings, include1, FALSE));
+	ck_assert(settings->load_files(settings, include1, FALSE, FALSE));
 	keys = linked_list_create_with_items("key0", "key3", "key1", NULL);
 	values = linked_list_create_with_items("val0", "val3", "val1", NULL);
 	verify_key_values(keys, values, "main");
@@ -833,12 +875,12 @@ START_TEST(test_order_section)
 	verify_sections(sections, "main");
 
 	/* the original order is maintained if the settings are merged */
-	ck_assert(settings->load_files(settings, include1, TRUE));
+	ck_assert(settings->load_files(settings, include1, TRUE, FALSE));
 	sections = linked_list_create_with_items("sub1", "sub2", "sub3", "sub0", NULL);
 	verify_sections(sections, "main");
 
 	/* but the new order is adopted if the settings are replaced */
-	ck_assert(settings->load_files(settings, include1, FALSE));
+	ck_assert(settings->load_files(settings, include1, FALSE, FALSE));
 	sections = linked_list_create_with_items("sub0", "sub3", "sub1", NULL);
 	verify_sections(sections, "main");
 
@@ -1030,7 +1072,7 @@ START_TEST(test_add_fallback)
 	verify_string("subsubval1", "main.sub1.subsub.subkey1");
 
 	/* fallbacks are preserved even if the complete config is replaced */
-	settings->load_files(settings, path, FALSE);
+	settings->load_files(settings, path, FALSE, FALSE);
 	verify_string("val1", "main.sub1.key1");
 	verify_string("subval2", "main.sub1.key2");
 	verify_string("subsubval1", "main.sub1.subsub.subkey1");
@@ -1435,25 +1477,25 @@ START_TEST(test_valid)
 	contents = chunk_from_str(
 		"single = value");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	verify_string("value", "single");
 
 	contents = chunk_from_str(
 		"singleline { single = value }");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	verify_string("value", "singleline.single");
 
 	contents = chunk_from_str(
 		"singleline { sub { sub1 = val1 } single = value }");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	verify_string("val1", "singleline.sub.sub1");
 
 	contents = chunk_from_str(
 		"newline\n { single = value }");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	verify_string("value", "newline.single");
 
 	contents = chunk_from_str(
@@ -1461,30 +1503,30 @@ START_TEST(test_valid)
 		"	include # without pattern produces a warning, but is fine\n"
 		"}\n");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"equals = a setting with = and { character");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	verify_string("a setting with = and { character", "equals");
 
 	contents = chunk_from_str(
 		"ref { key = value }\nvalid:ref {}");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	verify_string("value", "valid.key");
 
 	contents = chunk_from_str(
 		"ref { key = value }\nvalid\n:\nref {}");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	verify_string("value", "valid.key");
 
 	contents = chunk_from_str(
 		"ref { key = value }\nother { key1 = value1 }\nvalid\n:\nref\n\t,\nother {}");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(settings->load_files(settings, path, FALSE));
+	ck_assert(settings->load_files(settings, path, FALSE, FALSE));
 	verify_string("value", "valid.key");
 	verify_string("value1", "valid.key1");
 }
@@ -1499,51 +1541,51 @@ START_TEST(test_invalid)
 		"	no = section name\n"
 		"}\n");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"no {\n"
 		"	= key name\n"
 		"}\n");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"unterminated {\n"
 		"	not = valid\n");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"unterminated {\n"
 		"	strings = \"are invalid\n");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"spaces in name {}");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"\"unexpected\" = string");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"incorrect :: ref {}");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"/var/log/daemon.log { dmn = 1 }");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 
 	contents = chunk_from_str(
 		"filelog { /var/log/daemon.log = 1 }");
 	ck_assert(chunk_write(contents, path, 0022, TRUE));
-	ck_assert(!settings->load_files(settings, path, FALSE));
+	ck_assert(!settings->load_files(settings, path, FALSE, FALSE));
 }
 END_TEST
 
@@ -1709,6 +1751,7 @@ Suite *settings_suite_create()
 	tcase_add_test(tc, test_include);
 	tcase_add_test(tc, test_include_string);
 	tcase_add_test(tc, test_load_files);
+	tcase_add_test(tc, test_load_files_ignore_missing);
 	tcase_add_test(tc, test_load_files_section);
 	tcase_add_test(tc, test_order_kv);
 	tcase_add_test(tc, test_order_section);

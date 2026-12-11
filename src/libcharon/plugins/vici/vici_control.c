@@ -692,7 +692,7 @@ CALLBACK(uninstall, vici_message_t*,
 CALLBACK(reload_settings, vici_message_t*,
 	private_vici_control_t *this, char *name, u_int id, vici_message_t *request)
 {
-	if (lib->settings->load_files(lib->settings, lib->conf, FALSE))
+	if (lib->settings->load_files(lib->settings, lib->conf, FALSE, TRUE))
 	{
 		charon->load_loggers(charon);
 		lib->plugins->reload(lib->plugins, NULL);

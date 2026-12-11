@@ -123,7 +123,8 @@ static int run()
 			{
 				DBG1(DBG_DMN, "signal of type SIGHUP received. Reloading "
 					 "configuration");
-				if (lib->settings->load_files(lib->settings, lib->conf, FALSE))
+				if (lib->settings->load_files(lib->settings, lib->conf, FALSE,
+											  TRUE))
 				{
 					charon->load_loggers(charon);
 					lib->plugins->reload(lib->plugins, NULL);

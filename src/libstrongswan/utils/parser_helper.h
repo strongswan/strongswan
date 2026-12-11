@@ -72,8 +72,8 @@ struct parser_helper_t {
 	/**
 	 * Get the next file to process.
 	 *
-	 * This will return NULL if all files matching the most recent pattern
-	 * have been handled. If there are other patterns the next call will then
+	 * This will return NULL if all files matching the most recent pattern have
+	 * been handled.  If there are remaining patterns, the next call will then
 	 * return the next file matching the previous pattern.
 	 *
 	 * When hitting <code>\<\<EOF\>\></code> first call
@@ -91,9 +91,13 @@ struct parser_helper_t {
 	 * If there are no more files to process check
 	 * <code>YY_CURRENT_BUFFER</code> and if it is FALSE call yyterminate().
 	 *
-	 * @return			next file to process, or NULL (see comment)
+	 * @param[out] status	SUCCESS if a file was returned, NEED_MORE if NULL
+	 * 						was returned but there are more patterns to match,
+	 *						NOT_FOUND if no file matched the current pattern,
+	 *						and FAILED if a matching file could not be opened
+	 * @return				next file to process, or NULL (see comment)
 	 */
-	FILE *(*file_next)(parser_helper_t *this);
+	FILE *(*file_next)(parser_helper_t *this, status_t *status);
 
 	/**
 	 * Start parsing a string, discards any currently stored data.

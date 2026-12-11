@@ -310,11 +310,14 @@ struct settings_t {
 	 * @note If any of the files matching the pattern fails to load, no settings
 	 * are added at all. So, it's all or nothing.
 	 *
-	 * @param pattern	file pattern
-	 * @param merge		TRUE to merge config with existing values
-	 * @return			TRUE, if settings were loaded successfully
+	 * @param pattern			file pattern
+	 * @param merge				TRUE to merge config with existing values
+	 * @param ignore_missing	TRUE to ignore if pattern doesn't match a file
+	 * @return					TRUE if settings were loaded successfully or if
+	 *							no file was found with \p ignore_missing set
 	 */
-	bool (*load_files)(settings_t *this, char *pattern, bool merge);
+	bool (*load_files)(settings_t *this, char *pattern, bool merge,
+					   bool ignore_missing);
 
 	/**
 	 * Load settings from the files matching the given pattern.
@@ -396,9 +399,10 @@ struct settings_t {
 /**
  * Load settings from a file.
  *
- * @note If parsing the file fails the object is still created.
+ * @note If parsing the file fails, the object is still created.
  *
- * @param file			optional file to read settings from
+ * @param file			optional file to read settings from (ignored if it does
+ *						not exist, use load_files() to avoid that)
  * @return				settings object
  */
 settings_t *settings_create(char *file);
@@ -406,7 +410,7 @@ settings_t *settings_create(char *file);
 /**
  * Load settings from a string.
  *
- * @note If parsing the file fails the object is still created.
+ * @note If parsing the settings fails, the object is still created.
  *
  * @param settings		string to read settings from
  * @return				settings object, or NULL

@@ -19,7 +19,7 @@
 
 #include "settings_parser.h"
 
-bool settings_parser_open_next_file(parser_helper_t *ctx);
+bool settings_parser_open_next_file(parser_helper_t *ctx, status_t *status);
 
 static void include_files(parser_helper_t *ctx);
 
@@ -233,7 +233,7 @@ NAME [^#{}:.,="\r\n\t ]
 
 <<EOF>>					{
 	settings_parser_pop_buffer_state(yyscanner);
-	if (!settings_parser_open_next_file(yyextra) && !YY_CURRENT_BUFFER)
+	if (!settings_parser_open_next_file(yyextra, NULL) && !YY_CURRENT_BUFFER)
 	{
 		yyterminate();
 	}
@@ -244,11 +244,11 @@ NAME [^#{}:.,="\r\n\t ]
 /**
  * Open the next file, if any is queued and readable, otherwise returns FALSE.
  */
-bool settings_parser_open_next_file(parser_helper_t *ctx)
+bool settings_parser_open_next_file(parser_helper_t *ctx, status_t *status)
 {
 	FILE *file;
 
-	file = ctx->file_next(ctx);
+	file = ctx->file_next(ctx, status);
 	if (!file)
 	{
 		return FALSE;
@@ -272,7 +272,7 @@ static void include_files(parser_helper_t *ctx)
 	ctx->file_include(ctx, pattern);
 	free(pattern);
 
-	settings_parser_open_next_file(ctx);
+	settings_parser_open_next_file(ctx, NULL);
 }
 
 /**
