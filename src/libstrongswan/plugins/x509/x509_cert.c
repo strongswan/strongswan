@@ -352,7 +352,7 @@ static const asn1Object_t otherNameObjects[] = {
 #define ON_OBJ_VALUE		1
 
 /**
- * Extracts an otherName
+ * Extracts an otherName, type is left unchanged for unsupported otherNames
  */
 static bool parse_otherName(chunk_t *blob, int level0, id_type_t *type)
 {
@@ -447,15 +447,22 @@ static const asn1Object_t generalNameObjects[] = {
 #define GN_OBJ_REGISTERED_ID	16
 
 /**
- * Extracts a generalName
+ * Extracts a generalName, if given, unsupported is set to TRUE if the type of
+ * the name is not supported
  */
-static identification_t *parse_generalName(chunk_t blob, int level0)
+static identification_t *parse_generalName(chunk_t blob, int level0,
+										   bool *unsupported)
 {
 	asn1_parser_t *parser;
 	chunk_t object;
 	int objectID ;
 
 	identification_t *gn = NULL;
+
+	if (unsupported)
+	{
+		*unsupported = FALSE;
+	}
 
 	parser = asn1_parser_create(generalNameObjects, blob);
 	parser->set_top_level(parser, level0);
@@ -503,10 +510,19 @@ static identification_t *parse_generalName(chunk_t blob, int level0)
 				{
 					goto end;
 				}
+				if (id_type == ID_ANY && unsupported)
+				{
+					*unsupported = TRUE;
+				}
 				break;
 			case GN_OBJ_X400_ADDRESS:
 			case GN_OBJ_EDI_PARTY_NAME:
 			case GN_OBJ_REGISTERED_ID:
+				if (unsupported)
+				{
+					*unsupported = TRUE;
+				}
+				break;
 			default:
 				break;
 		}
@@ -535,16 +551,18 @@ static const asn1Object_t generalNamesObjects[] = {
 #define GENERAL_NAMES_GN	1
 
 /**
- * Extracts one or several GNs and puts them into a chained list
+ * Extracts one or several GNs and puts them into a chained list, names of
+ * unsupported types are skipped unless strict is TRUE, malformed names always
+ * cause a failure
  */
 bool x509_parse_generalNames(chunk_t blob, int level0, bool implicit,
-							 linked_list_t *list)
+							 linked_list_t *list, bool strict)
 {
 	asn1_parser_t *parser;
 	chunk_t object;
 	identification_t *gn;
 	int objectID;
-	bool success = FALSE;
+	bool unsupported, success = FALSE;
 
 	parser = asn1_parser_create(generalNamesObjects, blob);
 	parser->set_top_level(parser, level0);
@@ -554,12 +572,16 @@ bool x509_parse_generalNames(chunk_t blob, int level0, bool implicit,
 	{
 		if (objectID == GENERAL_NAMES_GN)
 		{
-			gn = parse_generalName(object, parser->get_level(parser)+1);
-			if (!gn)
+			gn = parse_generalName(object, parser->get_level(parser)+1,
+								   &unsupported);
+			if (gn)
+			{
+				list->insert_last(list, (void *)gn);
+			}
+			else if (strict || !unsupported)
 			{
 				goto end;
 			}
-			list->insert_last(list, (void *)gn);
 		}
 	}
 	success = parser->success(parser);
@@ -672,7 +694,7 @@ static bool parse_authorityInfoAccess(chunk_t blob, int level0,
 							char *uri;
 
 							id = parse_generalName(object,
-											parser->get_level(parser)+1);
+											parser->get_level(parser)+1, NULL);
 							if (id == NULL)
 							{
 								/* parsing went wrong - abort */
@@ -911,14 +933,14 @@ bool x509_parse_crlDistributionPoints(chunk_t blob, int level0,
 				break;
 			case CRL_DIST_POINTS_FULLNAME:
 				if (!x509_parse_generalNames(object,
-								parser->get_level(parser) + 1, TRUE, uris))
+							parser->get_level(parser) + 1, TRUE, uris, TRUE))
 				{
 					goto end;
 				}
 				break;
 			case CRL_DIST_POINTS_ISSUER:
 				if (!x509_parse_generalNames(object,
-								parser->get_level(parser) + 1, TRUE, issuers))
+							parser->get_level(parser) + 1, TRUE, issuers, TRUE))
 				{
 					goto end;
 				}
@@ -998,7 +1020,7 @@ crl_idp_t *x509_parse_issuingDistributionPoint(chunk_t blob, int level0)
 
 				uris = linked_list_create();
 				if (!x509_parse_generalNames(object,
-								parser->get_level(parser) + 1, TRUE, uris))
+							parser->get_level(parser) + 1, TRUE, uris, TRUE))
 				{
 					uris->destroy_offset(uris,
 										 offsetof(identification_t, destroy));
@@ -1117,7 +1139,8 @@ static bool parse_nameConstraints(chunk_t blob, int level0,
 		switch (objectID)
 		{
 			case NAME_CONSTRAINT_PERMITTED:
-				id = parse_generalName(object, parser->get_level(parser) + 1);
+				id = parse_generalName(object, parser->get_level(parser) + 1,
+									   NULL);
 				if (!id)
 				{
 					goto end;
@@ -1125,7 +1148,8 @@ static bool parse_nameConstraints(chunk_t blob, int level0,
 				this->permitted_names->insert_last(this->permitted_names, id);
 				break;
 			case NAME_CONSTRAINT_EXCLUDED:
-				id = parse_generalName(object, parser->get_level(parser) + 1);
+				id = parse_generalName(object, parser->get_level(parser) + 1,
+									   NULL);
 				if (!id)
 				{
 					goto end;
@@ -1625,8 +1649,11 @@ static bool parse_certificate(private_x509_cert_t *this)
 						this->subjectKeyIdentifier = object;
 						break;
 					case OID_SUBJECT_ALT_NAME:
+						/* a critical extension we can't fully process must
+						 * cause a failure */
 						if (!x509_parse_generalNames(object, level, FALSE,
-													 this->subjectAltNames))
+													 this->subjectAltNames,
+													 critical))
 						{
 							goto end;
 						}
