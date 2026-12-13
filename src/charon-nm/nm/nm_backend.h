@@ -27,7 +27,9 @@
 
 /**
  * Initialize the NetworkManager backend.
+ *
+ * @param bus_name	D-Bus name to request, NULL for the default
  */
-void nm_backend_register();
+void nm_backend_register(const char *bus_name);
 
 #endif /** NM_BACKEND_H_ @}*/

@@ -57,11 +57,27 @@ struct nm_backend_t {
 static nm_backend_t *nm_backend = NULL;
 
 /**
+ * D-Bus name to request, NULL for the default
+ */
+static const char *dbus_name = NULL;
+
+/**
+ * Terminate the daemon, enqueued by terminate()
+ */
+static gboolean do_terminate(gpointer data)
+{
+	kill(getpid(), SIGTERM);
+	return FALSE;
+}
+
+/**
  * Terminate the daemon if signaled by NM
  */
 static void terminate(void *plugin, void *arg)
 {
-	kill(getpid(), SIGTERM);
+	/* enqueue the termination, so a disconnect that was enqueued before the
+	 * signal terminates the SAs first */
+	g_idle_add(do_terminate, NULL);
 }
 
 /**
@@ -139,7 +155,8 @@ static bool nm_backend_init()
 		.creds = nm_creds_create(),
 		.handler = nm_handler_create(),
 	);
-	this->plugin = nm_strongswan_plugin_new(this->creds, this->handler);
+	this->plugin = nm_strongswan_plugin_new(this->creds, this->handler,
+											dbus_name);
 	nm_backend = this;
 
 	charon->attributes->add_handler(charon->attributes, &this->handler->handler);
@@ -174,7 +191,7 @@ static bool nm_backend_cb(void *plugin,
 /*
  * see header file
  */
-void nm_backend_register()
+void nm_backend_register(const char *bus_name)
 {
 	static plugin_feature_t features[] = {
 		PLUGIN_CALLBACK((plugin_feature_callback_t)nm_backend_cb, NULL),
@@ -185,6 +202,7 @@ void nm_backend_register()
 				PLUGIN_SDEPEND(CERT_DECODE, CERT_ANY),
 				PLUGIN_SDEPEND(CERT_DECODE, CERT_X509),
 	};
+	dbus_name = bus_name;
 	lib->plugins->add_static_features(lib->plugins, "nm-backend", features,
 									  countof(features), TRUE, NULL, NULL);
 }

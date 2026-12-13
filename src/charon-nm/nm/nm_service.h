@@ -49,6 +49,7 @@ typedef struct {
 GType nm_strongswan_plugin_get_type(void);
 
 NMStrongswanPlugin *nm_strongswan_plugin_new(nm_creds_t *creds,
-											 nm_handler_t *handler);
+											 nm_handler_t *handler,
+											 const char *bus_name);
 
 #endif /** NM_SERVICE_H_ @}*/

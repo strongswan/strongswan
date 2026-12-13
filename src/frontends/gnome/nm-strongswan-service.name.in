@@ -2,6 +2,7 @@
 name=strongswan
 service=org.freedesktop.NetworkManager.strongswan
 program=@CHARON@
+supports-multiple-connections=true
 supports-safe-private-file-access=true
 
 [libnm]
