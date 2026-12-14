@@ -1434,6 +1434,11 @@ static scheme_algs_t schemes[] = {
 		TLS_1_0, TLS_1_2 },
 	{ TLS_SIG_RSA_PKCS1_SHA512, { .scheme = SIGN_RSA_EMSA_PKCS1_SHA2_512 },
 		TLS_1_0, TLS_1_2 },
+	/* legacy SHA-1 scheme, advertised last as required by RFC 8446, section
+	 * 4.2.3; needed for keys that can only create PKCS#1 v1.5/SHA-1
+	 * signatures (e.g. Windows CAPI smartcards) */
+	{ TLS_SIG_RSA_PKCS1_SHA1, { .scheme = SIGN_RSA_EMSA_PKCS1_SHA1 },
+		TLS_1_0, TLS_1_2 },
 };
 
 /**
