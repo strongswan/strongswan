@@ -147,6 +147,19 @@ static chunk_t build_http_request(private_est_tls_t *this, est_op_t op, chunk_t 
 	return request;
 }
 
+/**
+ * Parse an unsigned integer at the beginning of the given line, which is a
+ * slice of the response buffer and not null-terminated
+ */
+static bool parse_uint(chunk_t line, u_int *out)
+{
+	char buf[16];
+
+	snprintf(buf, sizeof(buf), "%.*s", (int)line.len, line.ptr);
+
+	return sscanf(buf, "%u", out) == 1;
+}
+
 static bool parse_http_header(chunk_t *in,  u_int *http_code, u_int *content_len,
 							  u_int *retry_after)
 {
@@ -164,7 +177,7 @@ static bool parse_http_header(chunk_t *in,  u_int *http_code, u_int *content_len
 
 	/* Process HTTP protocol version and HTTP status code */
 	if (!fetchline(in, &line) || !extract_token(&version, ' ', &line) ||
-		!match("HTTP/1.1", &version) || sscanf(line.ptr, "%d", http_code) != 1)
+		!match("HTTP/1.1", &version) || !parse_uint(line, http_code))
 	{
 		DBG1(DBG_APP, "malformed http response header");
 		return FALSE;
@@ -181,14 +194,14 @@ static bool parse_http_header(chunk_t *in,  u_int *http_code, u_int *content_len
 		{
 			if (matchcase("Content-Length", &parameter))
 			{
-				if (sscanf(line.ptr, "%u", &len) == 1)
-			{
+				if (parse_uint(line, &len))
+				{
 					*content_len = len;
 				}
 			}
 			else if (matchcase("Retry-After", &parameter))
 			{
-				if (sscanf(line.ptr, "%u", &len) == 1 && retry_after)
+				if (parse_uint(line, &len) && retry_after)
 				{
 					*retry_after = len;
 				}
