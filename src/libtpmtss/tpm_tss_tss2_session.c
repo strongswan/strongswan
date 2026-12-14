@@ -413,7 +413,7 @@ METHOD(tpm_tss_tss2_session_t, get_rsp_auths, bool,
 	DBG2(DBG_PTS, LABEL "rpHMAC: %b", rpHmac.buffer, rpHmac.size);
 
 	/* verify rpHmac */
-	if (!memeq(rsp.auths[0].hmac.buffer, rpHmac.buffer, rpHmac.size))
+	if (!memeq_const(rsp.auths[0].hmac.buffer, rpHmac.buffer, rpHmac.size))
 	{
 		DBG1(DBG_PTS, LABEL "invalid HMAC received for session 0x%08x",
 					  this->session_handle);
