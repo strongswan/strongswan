@@ -652,8 +652,8 @@ static chunk_t build_attributes(private_x509_ac_t *this)
 	while (enumerator->enumerate(enumerator, &group))
 	{
 		len = group->value.len;
-		size += 1 + (len > 0) + (len >= 128) +
-				(len >= 256) + (len >= 65536) + len;
+		/* tag, length field (see asn1_code_length()) and value */
+		size += 2 + (len >= 128) + (len >= 256) + (len >= 65536) + len;
 	}
 	enumerator->destroy(enumerator);
 
