@@ -79,7 +79,7 @@ METHOD(ml_bitpacker_t, write_bits, bool,
 	}
 	if (bits < 32)
 	{
-		value &= (1 << bits) - 1;
+		value &= (1U << bits) - 1;
 	}
 
 	while (TRUE)
@@ -142,8 +142,16 @@ METHOD(ml_bitpacker_t, read_bits, bool,
 		}
 		if (bits <= this->bits_left)
 		{
-			*value |= (this->bits_buf & ((1 << bits) - 1)) << written;
-			this->bits_buf >>= bits;
+			if (bits < 32)
+			{
+				*value |= (this->bits_buf & ((1U << bits) - 1)) << written;
+				this->bits_buf >>= bits;
+			}
+			else
+			{
+				*value |= this->bits_buf;
+				this->bits_buf = 0;
+			}
 			this->bits_left -= bits;
 			return TRUE;
 		}
