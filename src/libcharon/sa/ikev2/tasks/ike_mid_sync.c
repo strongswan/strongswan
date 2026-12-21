@@ -184,14 +184,16 @@ METHOD(task_t, process, status_t,
 		 * unexpected message id */
 		return SUCCESS;
 	}
+	/* determine P2 before updating the responder message ID, as that resets
+	 * the task manager and queues active tasks again */
+	init = this->ike_sa->get_message_id(this->ike_sa, TRUE);
+	p2 = max(this->recv, has_active_tasks(this) ? init + 1 : init);
 	resp = this->ike_sa->get_message_id(this->ike_sa, FALSE);
 	m2 = max(this->send, resp);
 	if (resp != m2)
 	{
 		this->ike_sa->set_message_id(this->ike_sa, FALSE, m2);
 	}
-	init = this->ike_sa->get_message_id(this->ike_sa, TRUE);
-	p2 = max(this->recv, has_active_tasks(this) ? init + 1 : init);
 	if (init != p2)
 	{
 		this->ike_sa->set_message_id(this->ike_sa, TRUE, p2);
