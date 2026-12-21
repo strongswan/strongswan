@@ -650,7 +650,11 @@ static bool check_name_constraints(x509_t *issuer, u_int pathlen,
 	enumerator = chain->create_enumerator(chain);
 	while (enumerator->enumerate(enumerator, &x509))
 	{
-		if ((len > 0 && !name_constraints_match(x509, permitted, excluded)) ||
+		/* name constraints are not applied to self-issued intermediate
+		 * certificates, only to the end-entity, see RFC 5280, 4.2.1.10 */
+		if ((len > 0 && (x509 == (x509_t*)subject ||
+						 !is_self_issued((certificate_t*)x509)) &&
+			 !name_constraints_match(x509, permitted, excluded)) ||
 			!update_name_constraints(x509, &permitted, TRUE) ||
 			!update_name_constraints(x509, &excluded, FALSE))
 		{
