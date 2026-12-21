@@ -38,13 +38,42 @@ struct private_constraints_validator_t {
 };
 
 /**
+ * Check if the given certificate is self-issued (subject and issuer DN match)
+ */
+static bool is_self_issued(certificate_t *cert)
+{
+	identification_t *subject = cert->get_subject(cert);
+
+	return subject->equals(subject, cert->get_issuer(cert));
+}
+
+/**
  * Check pathlen constraint of issuer certificate
  */
-static bool check_pathlen(x509_t *issuer, int pathlen)
+static bool check_pathlen(x509_t *issuer, int pathlen, auth_cfg_t *auth)
 {
+	enumerator_t *enumerator;
+	certificate_t *cert;
+	auth_rule_t rule;
 	u_int pathlen_constraint;
 
 	pathlen_constraint = issuer->get_constraint(issuer, X509_PATH_LEN);
+	if (pathlen_constraint != X509_NO_CONSTRAINT &&
+		pathlen > pathlen_constraint)
+	{
+		/* self-issued intermediate certificates don't count, see RFC 5280,
+		 * sections 4.2.1.9 and 6.1.4 (l) */
+		enumerator = auth->create_enumerator(auth);
+		while (enumerator->enumerate(enumerator, &rule, &cert))
+		{
+			if (rule == AUTH_RULE_IM_CERT &&
+				cert != (certificate_t*)issuer && is_self_issued(cert))
+			{
+				pathlen--;
+			}
+		}
+		enumerator->destroy(enumerator);
+	}
 	if (pathlen_constraint != X509_NO_CONSTRAINT &&
 		pathlen > pathlen_constraint)
 	{
@@ -872,7 +901,7 @@ METHOD(cert_validator_t, validate, bool,
 	if (issuer->get_type(issuer) == CERT_X509 &&
 		subject->get_type(subject) == CERT_X509)
 	{
-		if (!check_pathlen((x509_t*)issuer, pathlen))
+		if (!check_pathlen((x509_t*)issuer, pathlen, auth))
 		{
 			lib->credmgr->call_hook(lib->credmgr, CRED_HOOK_EXCEEDED_PATH_LEN,
 									subject);
