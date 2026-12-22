@@ -43,6 +43,8 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <daemon.h>
 
@@ -276,6 +278,28 @@ static inline void esp_names(proposal_t *proposal, const char **enc,
 	*integ = algo_name(esp_integ, countof(esp_integ), alg, len);
 }
 
+/**
+ * Open a key table for appending.  These files contain key material, so
+ * restrict access to the owner instead of relying on the daemon's umask.
+ */
+static FILE *open_key_table(char *path)
+{
+	FILE *file;
+	int fd;
+
+	fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+	if (fd < 0)
+	{
+		return NULL;
+	}
+	file = fdopen(fd, "a");
+	if (!file)
+	{
+		close(fd);
+	}
+	return file;
+}
+
 METHOD(listener_t, ike_derived_keys, bool,
 	private_save_keys_listener_t *this, ike_sa_t *ike_sa, chunk_t sk_d,
 	chunk_t sk_ai, chunk_t sk_ar, chunk_t sk_ei, chunk_t sk_er, chunk_t sk_pi,
@@ -300,7 +324,7 @@ METHOD(listener_t, ike_derived_keys, bool,
 		return TRUE;
 	}
 
-	file = fopen(path, "a");
+	file = open_key_table(path);
 	if (file)
 	{
 		id = ike_sa->get_id(ike_sa);
@@ -354,7 +378,7 @@ METHOD(listener_t, child_derived_keys, bool,
 		return TRUE;
 	}
 
-	file = fopen(path, "a");
+	file = open_key_table(path);
 	if (file)
 	{
 		esp_names(child_sa->get_proposal(child_sa), &enc, &integ);
