@@ -453,7 +453,7 @@ static struct {
 	{ 1, 0, 0, 3, 0, 4 },
 	{ 1, 0, 5, 8, 5, 8 },
 	{ 0, 1, 1, 2, 1, 3 },
-	{ 0, 1, 2, 2, 2, 2 },
+	{ 0, 1, 2, 2, 2, 3 },
 	{ 1, 1, 1, 3, 1, 4 },
 	{ 1, 1, 2, 4, 2, 4 },
 };
@@ -481,9 +481,10 @@ START_TEST(test_active)
 	send_dpds(a, b, data_active[_i].dpds_a);
 	send_dpds(b, a, data_active[_i].dpds_b);
 
+	/* the response to this request only arrives after the sync */
 	call_ikesa(a, send_dpd);
+	exchange_test_helper->process_message(exchange_test_helper, b, NULL);
 	msg = exchange_test_helper->sender->dequeue(exchange_test_helper->sender);
-	msg->destroy(msg);
 
 	exchange_test_helper->add_listener(exchange_test_helper, &mid.listener);
 	send_mid_sync(b, data_active[_i].recv_exp, data_active[_i].send_exp);
@@ -495,6 +496,10 @@ START_TEST(test_active)
 	ck_assert_int_eq(data_active[_i].recv_exp, a->get_message_id(a, FALSE));
 	exchange_test_helper->process_message(exchange_test_helper, b, NULL);
 	charon->bus->remove_listener(charon->bus, &mid.listener);
+
+	/* the late response is ignored */
+	ck_assert_int_eq(SUCCESS, exchange_test_helper->process_message(
+										exchange_test_helper, a, msg));
 
 	/* the active task was queued again */
 	call_ikesa(a, initiate, NULL, NULL);
