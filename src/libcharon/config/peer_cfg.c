@@ -398,19 +398,19 @@ static u_int get_ts_match(child_cfg_t *cfg, bool local,
 	enumerator_t *sup_enum, *cfg_enum;
 	traffic_selector_t *sup_ts, *cfg_ts, *subset;
 	sec_label_t *label;
-	u_int match = 0, round;
+	u_int match = 0, label_match = 0, round;
 	bool exact = FALSE;
 
 	if (cfg->select_label(cfg, sup_labels, TRUE, &label, &exact))
 	{
 		if (label)
 		{
-			match += exact ? 500 : 100;
+			label_match = exact ? 500 : 100;
 		}
 	}
 	else
 	{	/* label config doesn't match, no need to check TS  */
-		return match;
+		return 0;
 	}
 
 	/* fetch configured TS list, narrowing dynamic TS */
@@ -446,7 +446,8 @@ static u_int get_ts_match(child_cfg_t *cfg, bool local,
 
 	cfg_list->destroy_offset(cfg_list, offsetof(traffic_selector_t, destroy));
 
-	return match;
+	/* a matching label is irrelevant if none of the TS match */
+	return match ? match + label_match : 0;
 }
 
 METHOD(peer_cfg_t, select_child_cfg, child_cfg_t*,
