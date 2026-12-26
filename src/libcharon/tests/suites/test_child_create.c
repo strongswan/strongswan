@@ -212,6 +212,108 @@ START_TEST(test_duplicate)
 END_TEST
 
 /**
+ * Subnets and addresses of packets used to test config selection
+ */
+static struct {
+	char *subnet;
+	char *packet;
+} packet_ts_data[] = {
+	{ "10.1.0.0/24", "10.1.0.5/32" },
+	{ "10.2.0.0/24", "10.2.0.5/32" },
+	{ "10.3.0.0/24", "10.3.0.5/32" },
+};
+
+/**
+ * The responder has a separate config for each of the subnets the initiator
+ * proposes.  The one that covers the packet that triggered the negotiation has
+ * to be selected, so the packet matches the negotiated TS.
+ *
+ * In the second half of the iterations, the source address of the packet is
+ * not acceptable for the responder (like the address of a peer that gets a
+ * virtual IP assigned), the destination has to be covered anyway.
+ */
+START_TEST(test_packet_ts)
+{
+	child_cfg_create_t child = {
+		.mode = MODE_TUNNEL,
+	};
+	child_init_args_t args = {};
+	enumerator_t *enumerator;
+	traffic_selector_t *local, *remote;
+	child_cfg_t *all, *cfg;
+	peer_cfg_t *peer_cfg;
+	child_sa_t *child_sa;
+	ike_sa_t *a, *b;
+	bool covered = FALSE, other_src = _i >= countof(packet_ts_data);
+	int i;
+
+	exchange_test_helper->establish_sa(exchange_test_helper,
+									   &a, &b, NULL);
+
+	all = child_cfg_create("all", &child);
+	all->add_proposal(all, proposal_create_default(PROTO_ESP));
+	all->add_traffic_selector(all, TRUE,
+							  traffic_selector_create_dynamic(0, 0, 65535));
+	peer_cfg = b->get_peer_cfg(b);
+	for (i = 0; i < countof(packet_ts_data); i++)
+	{
+		all->add_traffic_selector(all, FALSE,
+				traffic_selector_create_from_cidr(packet_ts_data[i].subnet,
+												  0, 0, 65535));
+
+		cfg = child_cfg_create(packet_ts_data[i].subnet, &child);
+		cfg->add_proposal(cfg, proposal_create_default(PROTO_ESP));
+		cfg->add_traffic_selector(cfg, TRUE,
+				traffic_selector_create_from_cidr(packet_ts_data[i].subnet,
+												  0, 0, 65535));
+		cfg->add_traffic_selector(cfg, FALSE,
+				traffic_selector_create_dynamic(0, 0, 65535));
+		peer_cfg->add_child_cfg(peer_cfg, cfg);
+	}
+
+	args.src = traffic_selector_create_from_cidr(
+								other_src ? "10.9.0.1/32" : "127.0.0.1/32",
+								IPPROTO_ICMP, 0, 65535);
+	i = _i % countof(packet_ts_data);
+	args.dst = traffic_selector_create_from_cidr(packet_ts_data[i].packet,
+												 IPPROTO_ICMP, 0, 65535);
+	call_ikesa(a, initiate, all, &args);
+
+	/* CREATE_CHILD_SA { SA, Ni, TSi, TSr } --> */
+	exchange_test_helper->process_message(exchange_test_helper, b, NULL);
+	assert_child_sa_count(b, 2);
+	/* <-- CREATE_CHILD_SA { SA, Nr, TSi, TSr } */
+	exchange_test_helper->process_message(exchange_test_helper, a, NULL);
+	assert_child_sa_count(a, 2);
+
+	enumerator = a->create_child_sa_enumerator(a);
+	while (enumerator->enumerate(enumerator, &child_sa))
+	{
+		if (streq(child_sa->get_name(child_sa), "all"))
+		{
+			break;
+		}
+	}
+	enumerator->destroy(enumerator);
+	ck_assert_str_eq("all", child_sa->get_name(child_sa));
+
+	enumerator = child_sa->create_policy_enumerator(child_sa);
+	while (enumerator->enumerate(enumerator, &local, &remote))
+	{
+		covered |= (other_src || args.src->is_contained_in(args.src, local)) &&
+				   args.dst->is_contained_in(args.dst, remote);
+	}
+	enumerator->destroy(enumerator);
+	ck_assert(covered);
+
+	args.src->destroy(args.src);
+	args.dst->destroy(args.dst);
+	call_ikesa(a, destroy);
+	call_ikesa(b, destroy);
+}
+END_TEST
+
+/**
  * One of the peers tries to create a new CHILD_SA while the other concurrently
  * started to rekey the IKE_SA. TEMPORARY_FAILURE should be returned on both
  * sides and the peers should prepare to retry.
@@ -363,6 +465,10 @@ Suite *child_create_suite_create()
 
 	tc = tcase_create("initiate duplicate");
 	tcase_add_test(tc, test_duplicate);
+	suite_add_tcase(s, tc);
+
+	tc = tcase_create("packet selectors");
+	tcase_add_loop_test(tc, test_packet_ts, 0, 2 * countof(packet_ts_data));
 	suite_add_tcase(s, tc);
 
 	tc = tcase_create("collisions ike rekey");
