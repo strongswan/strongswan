@@ -388,18 +388,21 @@ METHOD(peer_cfg_t, create_child_cfg_enumerator, enumerator_t*,
 }
 
 /**
- * Check how good a list of TS matches a given child config
+ * Check how good a list of TS matches a given child config, also returns
+ * whether the first supplied TS is completely covered by the config
  */
 static u_int get_ts_match(child_cfg_t *cfg, bool local,
 						  linked_list_t *sup_list, linked_list_t *hosts,
-						  linked_list_t *sup_labels)
+						  linked_list_t *sup_labels, bool *first_covered)
 {
 	linked_list_t *cfg_list;
 	enumerator_t *sup_enum, *cfg_enum;
 	traffic_selector_t *sup_ts, *cfg_ts, *subset;
 	sec_label_t *label;
 	u_int match = 0, label_match = 0, round;
-	bool exact = FALSE;
+	bool exact = FALSE, first = TRUE;
+
+	*first_covered = FALSE;
 
 	if (cfg->select_label(cfg, sup_labels, TRUE, &label, &exact))
 	{
@@ -425,6 +428,10 @@ static u_int get_ts_match(child_cfg_t *cfg, bool local,
 		cfg_enum = cfg_list->create_enumerator(cfg_list);
 		while (cfg_enum->enumerate(cfg_enum, &cfg_ts))
 		{
+			if (first && sup_ts->is_contained_in(sup_ts, cfg_ts))
+			{
+				*first_covered = TRUE;
+			}
 			if (cfg_ts->equals(cfg_ts, sup_ts))
 			{	/* equality is honored better than matches */
 				match += round * 5;
@@ -440,6 +447,7 @@ static u_int get_ts_match(child_cfg_t *cfg, bool local,
 			}
 		}
 		cfg_enum->destroy(cfg_enum);
+		first = FALSE;
 		round--;
 	}
 	sup_enum->destroy(sup_enum);
@@ -457,28 +465,57 @@ METHOD(peer_cfg_t, select_child_cfg, child_cfg_t*,
 {
 	child_cfg_t *current, *found = NULL;
 	enumerator_t *enumerator;
-	u_int best = 0;
+	u_int best = 0, best_covers = 0;
+	bool my_multiple, other_multiple;
+
+	/* if possible, the narrowed TS have to include the first TSi/TSr (RFC 7296,
+	 * section 2.9), which may be those of the packet that triggered the
+	 * negotiation, so we prefer configs that cover them on both sides, no
+	 * matter how well the other TS match, followed by configs that cover them
+	 * on one side if multiple TS are proposed for it, as the first TS of the
+	 * other side might not be acceptable (e.g. the address of a peer that gets
+	 * a virtual IP assigned) or a single TS that just has to get narrowed */
+	my_multiple = my_ts->get_count(my_ts) > 1;
+	other_multiple = other_ts->get_count(other_ts) > 1;
 
 	DBG2(DBG_CFG, "looking for a child config for %#R === %#R", my_ts, other_ts);
 	enumerator = create_child_cfg_enumerator(this);
 	while (enumerator->enumerate(enumerator, &current))
 	{
-		u_int my_prio, other_prio;
+		u_int my_prio, other_prio, covers = 0;
+		bool my_covered, other_covered;
 
-		my_prio = get_ts_match(current, TRUE, my_ts, my_hosts, my_labels);
+		my_prio = get_ts_match(current, TRUE, my_ts, my_hosts, my_labels,
+							   &my_covered);
 		if (!my_prio)
 		{
 			continue;
 		}
 		other_prio = get_ts_match(current, FALSE, other_ts, other_hosts,
-								  other_labels);
+								  other_labels, &other_covered);
 		if (other_prio)
 		{
-			DBG2(DBG_CFG, "  candidate \"%s\" with prio %u+%u",
-				 current->get_name(current), my_prio, other_prio);
-			if (my_prio + other_prio > best)
+			if (my_multiple || other_multiple)
+			{
+				if (my_covered && other_covered)
+				{
+					covers = 2;
+				}
+				else if ((my_covered && my_multiple) ||
+						 (other_covered && other_multiple))
+				{
+					covers = 1;
+				}
+			}
+			DBG2(DBG_CFG, "  candidate \"%s\" with prio %u+%u%s",
+				 current->get_name(current), my_prio, other_prio,
+				 covers == 2 ? ", covers first TS" :
+				 covers == 1 ? ", covers first TS on one side" : "");
+			if (covers > best_covers ||
+				(covers == best_covers && my_prio + other_prio > best))
 			{
 				best = my_prio + other_prio;
+				best_covers = covers;
 				DESTROY_IF(found);
 				found = current->get_ref(current);
 			}
