@@ -1,0 +1,14 @@
+Gateway <b>sun</b> installs one trap policy for two subnets behind
+<b>moon</b>. Unlike <b>net2net-route-narrow</b>, this scenario proposes
+both subnets individually. Each matches one of the two CHILD configurations
+on <b>moon</b> exactly.
+<p/>
+First, <b>bob</b> pings <b>venus</b> in the second subnet. The packet
+selector precedes both subnet selectors. Before any traffic to <b>alice</b>,
+<b>moon</b> must have exactly one CHILD_SA, <b>net-2</b>, covering
+10.1.0.16/28.
+<p/>
+Next, <b>bob</b> pings <b>alice</b> in the first subnet. Both gateways
+must now have two installed CHILD_SAs on the same IKE_SA. On <b>moon</b>,
+<b>net-1</b> must cover 10.1.0.0/28 and <b>net-2</b> must cover 10.1.0.16/28.
+Both hosts must be reachable through the tunnels.
