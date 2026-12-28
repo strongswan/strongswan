@@ -268,6 +268,27 @@ static status_t process_start(private_eap_sim_peer_t *this,
 }
 
 /**
+ * Check that all RANDs in AT_RAND are different, as required by RFC 4186
+ */
+static bool rands_unique(chunk_t rands)
+{
+	u_int i, j, count = rands.len / SIM_RAND_LEN;
+
+	for (i = 0; i < count; i++)
+	{
+		for (j = i + 1; j < count; j++)
+		{
+			if (memeq_const(rands.ptr + i * SIM_RAND_LEN,
+							rands.ptr + j * SIM_RAND_LEN, SIM_RAND_LEN))
+			{
+				return FALSE;
+			}
+		}
+	}
+	return TRUE;
+}
+
+/**
  * process an EAP-SIM/Request/Challenge message
  */
 static status_t process_challenge(private_eap_sim_peer_t *this,
@@ -309,10 +330,9 @@ static status_t process_challenge(private_eap_sim_peer_t *this,
 	}
 	enumerator->destroy(enumerator);
 
-	/* excepting two or three RAND, each 16 bytes. We require two valid
-	 * and different RANDs */
+	/* expecting two or three RAND, each 16 bytes, all of them different */
 	if ((rands.len != 2 * SIM_RAND_LEN && rands.len != 3 * SIM_RAND_LEN) ||
-		memeq_const(rands.ptr, rands.ptr + SIM_RAND_LEN, SIM_RAND_LEN))
+		!rands_unique(rands))
 	{
 		DBG1(DBG_IKE, "no valid AT_RAND received");
 		if (!create_client_error(this, SIM_INSUFFICIENT_CHALLENGES, out))
