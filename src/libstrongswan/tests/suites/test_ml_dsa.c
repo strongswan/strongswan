@@ -16,6 +16,8 @@
 
 #include "test_suite.h"
 
+#include <asn1/asn1.h>
+
 typedef struct test_t test_t;
 
 struct test_t {
@@ -2936,6 +2938,132 @@ START_TEST(test_ml_dsa_sig_fail)
 }
 END_TEST
 
+START_TEST(test_ml_dsa_load_fail)
+{
+	private_key_t *key;
+	public_key_t *pubkey;
+	signature_scheme_t other_scheme;
+	key_type_t other_type;
+	chunk_t blob, fp, encoding, msg, sig = chunk_empty;
+
+	other_type = tests[_i].type == KEY_ML_DSA_44 ? KEY_ML_DSA_65
+												 : KEY_ML_DSA_44;
+	other_scheme = signature_scheme_from_oid(key_type_to_oid(other_type));
+	msg = chunk_from_str(msg_str);
+
+	/* an empty public key blob must be rejected */
+	pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY, tests[_i].type,
+								BUILD_BLOB, chunk_empty, BUILD_END);
+	ck_assert(pubkey == NULL);
+
+	/* a public key blob passed as an unsupported builder part is rejected */
+	pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY, tests[_i].type,
+								BUILD_BLOB_PGP, tests[_i].pubkey, BUILD_END);
+	ck_assert(pubkey == NULL);
+
+	/* a subjectPublicKeyInfo of a different ML-DSA parameter set must be
+	 * rejected if a specific key type is requested */
+	blob = chunk_cat("cc", tests[_i].asn1_pubkey, tests[_i].pubkey);
+	pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY, other_type,
+								BUILD_BLOB_ASN1_DER, blob, BUILD_END);
+	ck_assert(pubkey == NULL);
+	chunk_free(&blob);
+
+	/* load a valid public key blob */
+	pubkey = lib->creds->create(lib->creds, CRED_PUBLIC_KEY, tests[_i].type,
+								BUILD_BLOB, tests[_i].pubkey, BUILD_END);
+	ck_assert(pubkey != NULL);
+
+	/* verifying with a signature scheme of a different parameter set fails */
+	ck_assert(!pubkey->verify(pubkey, other_scheme, NULL, msg, tests[_i].sig));
+
+	/* an unsupported fingerprint type must be rejected */
+	ck_assert(!pubkey->get_fingerprint(pubkey, KEYID_PGPV4, &fp));
+	pubkey->destroy(pubkey);
+
+	/* seed-only format carrying a seed of the wrong length */
+	blob = asn1_simple_object(ASN1_CONTEXT_S_0,
+							  chunk_skip(tests[_i].seed, 1));
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, blob, BUILD_END);
+	ck_assert(key == NULL);
+	chunk_free(&blob);
+
+	/* expanded format carrying a private key of the wrong length */
+	blob = asn1_simple_object(ASN1_OCTET_STRING,
+							  chunk_skip(tests[_i].privkey, 1));
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, blob, BUILD_END);
+	ck_assert(key == NULL);
+	chunk_free(&blob);
+
+	/* expanded format carrying a private key that is too long: without the
+	 * length check this overflows the allocated private key buffer */
+	blob = asn1_simple_object(ASN1_OCTET_STRING,
+				chunk_cata("cc", tests[_i].privkey, tests[_i].seed));
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, blob, BUILD_END);
+	ck_assert(key == NULL);
+	chunk_free(&blob);
+
+	/* seed and expanded format, the seed is not an OCTET STRING */
+	blob = asn1_wrap(ASN1_SEQUENCE, "m",
+				asn1_simple_object(ASN1_INTEGER, tests[_i].seed));
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, blob, BUILD_END);
+	ck_assert(key == NULL);
+	chunk_free(&blob);
+
+	/* seed and expanded format, the seed has the wrong length */
+	blob = asn1_wrap(ASN1_SEQUENCE, "m",
+				asn1_simple_object(ASN1_OCTET_STRING,
+								   chunk_skip(tests[_i].seed, 1)));
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, blob, BUILD_END);
+	ck_assert(key == NULL);
+	chunk_free(&blob);
+
+	/* seed and expanded format, the private key is not an OCTET STRING */
+	blob = asn1_wrap(ASN1_SEQUENCE, "mm",
+				asn1_simple_object(ASN1_OCTET_STRING, tests[_i].seed),
+				asn1_simple_object(ASN1_INTEGER, tests[_i].privkey));
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, blob, BUILD_END);
+	ck_assert(key == NULL);
+	chunk_free(&blob);
+
+	/* seed and expanded format, the private key has the wrong length */
+	blob = asn1_wrap(ASN1_SEQUENCE, "mm",
+				asn1_simple_object(ASN1_OCTET_STRING, tests[_i].seed),
+				asn1_simple_object(ASN1_OCTET_STRING,
+								   chunk_skip(tests[_i].privkey, 1)));
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, blob, BUILD_END);
+	ck_assert(key == NULL);
+	chunk_free(&blob);
+
+	/* a well-formed but unsupported ASN.1 private key format is rejected */
+	blob = asn1_simple_object(ASN1_BIT_STRING, tests[_i].seed);
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, blob, BUILD_END);
+	ck_assert(key == NULL);
+	chunk_free(&blob);
+
+	/* load a valid private key in seed format */
+	key = lib->creds->create(lib->creds, CRED_PRIVATE_KEY, tests[_i].type,
+							 BUILD_BLOB, tests[_i].seed, BUILD_END);
+	ck_assert(key != NULL);
+
+	/* signing with a signature scheme of a different parameter set fails */
+	ck_assert(!key->sign(key, other_scheme, NULL, msg, &sig));
+	ck_assert(sig.len == 0);
+
+	/* an unsupported private key encoding must be rejected */
+	ck_assert(!key->get_encoding(key, PUBKEY_SPKI_ASN1_DER, &encoding));
+	key->destroy(key);
+}
+END_TEST
+
 Suite *ml_dsa_suite_create()
 {
 	Suite *s;
@@ -2962,5 +3090,9 @@ Suite *ml_dsa_suite_create()
 	tc = tcase_create("ml_dsa_sig_fail");
 	tcase_add_loop_test(tc, test_ml_dsa_sig_fail, 0, countof(tests));
 	suite_add_tcase(s, tc);
+	tc = tcase_create("ml_dsa_load_fail");
+	tcase_add_loop_test(tc, test_ml_dsa_load_fail, 0, countof(tests));
+	suite_add_tcase(s, tc);
+
 	return s;
 }
