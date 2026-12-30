@@ -150,7 +150,7 @@ END_TEST
 
 START_TEST(replace_child_cfgs_same_replace)
 {
-	child_cfg_create_t cfg = {};
+	child_cfg_create_t cfg = { .start_action = ACTION_TRAP, };
 	child_cfg_t *c1, *c2;
 
 	c1 = child_cfg_create("c1", &cfg);
@@ -159,8 +159,8 @@ START_TEST(replace_child_cfgs_same_replace)
 	peer_b->add_child_cfg(peer_b, c2->get_ref(c2));
 
 	test_replace(peer_a->replace_child_cfgs(peer_a, peer_b),
-				 linked_list_create(),
-				 linked_list_create());
+				 linked_list_create_with_items(c1, NULL),
+				 linked_list_create_with_items(c2, NULL));
 	test_child_cfgs(peer_a,
 					linked_list_create_with_items(c2, NULL));
 

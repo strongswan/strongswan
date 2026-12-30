@@ -306,7 +306,13 @@ METHOD(peer_cfg_t, replace_child_cfgs, enumerator_t*,
 		found = FALSE;
 		while (mine->enumerate(mine, &my_cfg))
 		{
-			if (my_cfg->equals(my_cfg, other_cfg))
+			/* Pure trap actions are keyed by the CHILD name.  Keep other
+			 * equivalent configurations paired so a cosmetic rename does not
+			 * restart an established CHILD_SA. */
+			if (my_cfg->equals(my_cfg, other_cfg) &&
+				(streq(my_cfg->get_name(my_cfg), other_cfg->get_name(other_cfg)) ||
+				 (my_cfg->get_start_action(my_cfg) != ACTION_TRAP &&
+				  other_cfg->get_start_action(other_cfg) != ACTION_TRAP)))
 			{
 				removed->remove_at(removed, mine);
 				my_cfg->destroy(my_cfg);
