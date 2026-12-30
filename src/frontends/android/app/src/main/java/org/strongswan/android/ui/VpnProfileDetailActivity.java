@@ -41,6 +41,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.View.OnClickListener;
 import android.view.ViewGroup;
+import android.view.ViewStub;
 import android.widget.AdapterView;
 import android.widget.AdapterView.OnItemSelectedListener;
 import android.widget.ArrayAdapter;
@@ -52,6 +53,7 @@ import android.widget.MultiAutoCompleteTextView;
 import android.widget.RelativeLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.strongswan.android.R;
 import org.strongswan.android.data.ManagedVpnProfile;
@@ -61,6 +63,7 @@ import org.strongswan.android.data.VpnProfileDataSource;
 import org.strongswan.android.data.VpnProfileSource;
 import org.strongswan.android.data.VpnType;
 import org.strongswan.android.data.VpnType.VpnTypeFeature;
+import org.strongswan.android.logic.PpkStore;
 import org.strongswan.android.logic.StrongSwanApplication;
 import org.strongswan.android.logic.TrustedCertificateManager;
 import org.strongswan.android.security.TrustedCertificateEntry;
@@ -73,9 +76,9 @@ import org.strongswan.android.utils.Utils;
 import java.net.UnknownHostException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Objects;
 import java.util.SortedSet;
 import java.util.TreeSet;
-import java.util.UUID;
 import java.util.concurrent.Executor;
 
 import androidx.activity.result.ActivityResultLauncher;
@@ -130,6 +133,12 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 	private SwitchCompat mUseOcsp;
 	private SwitchCompat mStrictRevocation;
 	private SwitchCompat mRsaPss;
+	private SwitchCompat mUsePpk;
+	private View mPpkSettings;
+	private EditText mPpkId;
+	private TextInputLayoutHelper mPpkIdWrap;
+	private SwitchCompat mPpkRequired;
+	private CheckBox mPpkForget;
 	private SwitchCompat mIPv6Transport;
 	private EditText mNATKeepalive;
 	private TextInputLayoutHelper mNATKeepaliveWrap;
@@ -243,6 +252,21 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 		mUseOcsp = findViewById(R.id.use_ocsp);
 		mStrictRevocation = findViewById(R.id.strict_revocation);
 		mRsaPss = findViewById(R.id.rsa_pss);
+		mUsePpk = findViewById(R.id.use_ppk);
+		mUsePpk.setOnCheckedChangeListener((button, checked) -> {
+			if (checked && mPpkSettings == null)
+			{
+				ViewStub stub = findViewById(R.id.ppk_stub);
+				mPpkSettings = stub.inflate();
+				mPpkId = findViewById(R.id.ppk_id);
+				mPpkIdWrap = findViewById(R.id.ppk_id_wrap);
+				mPpkRequired = findViewById(R.id.ppk_required);
+			}
+			if (mPpkSettings != null)
+			{
+				mPpkSettings.setVisibility(checked ? View.VISIBLE : View.GONE);
+			}
+		});
 		mIPv6Transport = findViewById(R.id.ipv6_transport);
 		mIncludedSubnets = findViewById(R.id.included_subnets);
 		mIncludedSubnetsWrap = findViewById(R.id.included_subnets_wrap);
@@ -600,7 +624,8 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 				   mProfile.getIkeProposal() != null || mProfile.getEspProposal() != null ||
 				   mProfile.getDnsServers() != null || mProfile.getLocalId() != null ||
 				   mProfile.getProxyHost() != null || mProfile.getProxyPort() != null ||
-				   mProfile.getProxyExclusions() != null;
+				   mProfile.getProxyExclusions() != null ||
+				   mProfile.getPpkId() != null;
 		}
 		mShowAdvanced.setVisibility(!show ? View.VISIBLE : View.GONE);
 		mAdvancedSettings.setVisibility(show ? View.VISIBLE : View.GONE);
@@ -622,18 +647,29 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 		{
 			if (mProfile != null)
 			{
+				VpnProfile previous = mProfile;
+				mProfile = previous.clone();
 				updateProfileData();
-				if (mProfile.getUUID() == null)
+				boolean forget = mPpkForget != null && mPpkForget.isChecked();
+				if (!mDataSource.updateVpnProfile(mProfile, previous, forget))
 				{
-					mProfile.setUUID(UUID.randomUUID());
+					refreshPpk(previous);
+					Toast.makeText(this, R.string.profile_save_failed,
+								   Toast.LENGTH_LONG).show();
+					return;
 				}
-				mDataSource.updateVpnProfile(mProfile);
 			}
 			else
 			{
 				mProfile = new VpnProfile();
 				updateProfileData();
-				mDataSource.insertProfile(mProfile);
+				if (mDataSource.insertProfile(mProfile) == null)
+				{
+					mProfile = null;
+					Toast.makeText(this, R.string.profile_save_failed,
+								   Toast.LENGTH_LONG).show();
+					return;
+				}
 			}
 			Intent intent = new Intent(Constants.VPN_PROFILES_CHANGED);
 			intent.putExtra(Constants.VPN_PROFILES_SINGLE, mProfile.getUUID().toString());
@@ -642,6 +678,31 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 			setResult(RESULT_OK, new Intent().putExtra(VpnProfileDataSource.KEY_UUID, mProfile.getUUID().toString()));
 			finish();
 		}
+	}
+
+	/** Refresh a key saved while the editor was open, keeping user input. */
+	private void refreshPpk(VpnProfile previous)
+	{
+		mProfile = previous;
+		if (previous.getPpkId() == null || previous.isReadOnly())
+		{
+			return;
+		}
+		VpnProfile current = mDataSource.getVpnProfile(previous.getUUID());
+		if (current != null && PpkStore.sameBinding(previous, current) &&
+			!Objects.equals(previous.getPpkRef(), current.getPpkRef()))
+		{
+			mProfile = current;
+			showForgetPpk();
+		}
+	}
+
+	private void showForgetPpk()
+	{
+		mPpkForget = findViewById(R.id.ppk_forget);
+		mPpkForget.setChecked(false);
+		boolean show = !mProfile.isReadOnly() && mProfile.getPpkRef() != null;
+		mPpkForget.setVisibility(show ? View.VISIBLE : View.GONE);
 	}
 
 	/**
@@ -673,6 +734,12 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 		if (!mCheckAuto.isChecked() && mCertEntry == null)
 		{
 			showCertificateAlert();
+			valid = false;
+		}
+		if (mUsePpk.isChecked() &&
+			!VpnProfile.isValidPpkId(mPpkId.getText().toString()))
+		{
+			mPpkIdWrap.setError(getString(R.string.alert_text_invalid_ppk_id));
 			valid = false;
 		}
 		if (!validateInteger(mMTU, Constants.MTU_MIN, Constants.MTU_MAX))
@@ -748,6 +815,7 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 		mProfile.setCertificateAlias(certAlias);
 		mProfile.setRemoteId(getString(mRemoteId));
 		mProfile.setLocalId(getString(mLocalId));
+		mProfile.setPpkId(mUsePpk.isChecked() ? getString(mPpkId) : null);
 		mProfile.setMTU(getInteger(mMTU));
 		mProfile.setPort(getInteger(mPort));
 		mProfile.setNATKeepAlive(getInteger(mNATKeepalive));
@@ -758,6 +826,10 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 		flags |= mStrictRevocation.isChecked() ? VpnProfile.FLAGS_STRICT_REVOCATION : 0;
 		flags |= mRsaPss.isChecked() ? VpnProfile.FLAGS_RSA_PSS : 0;
 		flags |= mIPv6Transport.isChecked() ? VpnProfile.FLAGS_IPv6_TRANSPORT : 0;
+		if (mUsePpk.isChecked() && !mPpkRequired.isChecked())
+		{
+			flags |= VpnProfile.FLAGS_PPK_OPTIONAL;
+		}
 		mProfile.setFlags(flags);
 		mProfile.setIncludedSubnets(getString(mIncludedSubnets));
 		mProfile.setExcludedSubnets(getString(mExcludedSubnets));
@@ -798,6 +870,13 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 				mPassword.setText(mProfile.getPassword());
 				mRemoteId.setText(mProfile.getRemoteId());
 				mLocalId.setText(mProfile.getLocalId());
+				if (mProfile.getPpkId() != null)
+				{
+					mUsePpk.setChecked(true);
+					mPpkId.setText(mProfile.getPpkId());
+					mPpkRequired.setChecked(mProfile.isPpkRequired());
+					showForgetPpk();
+				}
 				mMTU.setText(mProfile.getMTU() != null ? mProfile.getMTU().toString() : null);
 				mPort.setText(mProfile.getPort() != null ? mProfile.getPort().toString() : null);
 				mNATKeepalive.setText(mProfile.getNATKeepAlive() != null ? mProfile.getNATKeepAlive().toString() : null);
@@ -896,6 +975,12 @@ public class VpnProfileDetailActivity extends AppCompatActivity
 		mUsername.setEnabled(!readOnly);
 		mRemoteId.setEnabled(!readOnly);
 		mLocalId.setEnabled(!readOnly);
+		mUsePpk.setEnabled(!readOnly);
+		if (mPpkSettings != null)
+		{
+			mPpkId.setEnabled(!readOnly);
+			mPpkRequired.setEnabled(!readOnly);
+		}
 		mMTU.setEnabled(!readOnly);
 		mPort.setEnabled(!readOnly);
 		mNATKeepalive.setEnabled(!readOnly);

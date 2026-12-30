@@ -54,8 +54,9 @@ struct android_service_t {
  *
  * @param creds					Android specific credential set
  * @param settings				configuration settings (gets adopted)
+ * @param ppk					optional PPK (gets adopted)
  */
 android_service_t *android_service_create(android_creds_t *creds,
-										  settings_t *settings);
+										  settings_t *settings, chunk_t ppk);
 
 #endif /** ANDROID_SERVICE_H_ @}*/

@@ -36,7 +36,7 @@ import org.strongswan.android.R;
 import org.strongswan.android.data.VpnProfile;
 import org.strongswan.android.data.VpnProfileDataSource;
 import org.strongswan.android.data.VpnProfileSource;
-import org.strongswan.android.data.VpnType;
+import org.strongswan.android.data.VpnType.VpnTypeFeature;
 import org.strongswan.android.logic.VpnStateService;
 import org.strongswan.android.utils.Constants;
 
@@ -177,12 +177,17 @@ public class VpnTileService extends TileService implements VpnStateService.VpnSt
 				intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 				intent.setAction(VpnProfileControlActivity.START_PROFILE);
 				intent.putExtra(VpnProfileControlActivity.EXTRA_VPN_PROFILE_UUID, profile.getUUID().toString());
-				if (profile.getVpnType().has(VpnType.VpnTypeFeature.USER_PASS) &&
-					profile.getPassword() == null)
-				{	/* the user will have to enter the password, so collapse the drawer */
+				if (profile.getPpkId() != null ||
+					(profile.getVpnType().has(VpnTypeFeature.USER_PASS) &&
+					 profile.getPassword() == null))
+				{	/* The activity may prompt for a password or a PPK. */
 					if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 					{
-						startActivityAndCollapse(PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE));
+						int flags = PendingIntent.FLAG_UPDATE_CURRENT |
+									PendingIntent.FLAG_IMMUTABLE;
+						PendingIntent pending = PendingIntent.getActivity(
+							this, 1, intent, flags);
+						startActivityAndCollapse(pending);
 					}
 					else
 					{

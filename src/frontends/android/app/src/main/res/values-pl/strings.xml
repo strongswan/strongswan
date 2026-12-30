@@ -57,12 +57,14 @@
     <string name="delete_profile">Usuń</string>
     <string name="select_profiles">Wybierz profile</string>
     <string name="profiles_deleted">Wybrane profile usunięte</string>
+    <string name="profiles_delete_failed">Nie udało się usunąć wszystkich wybranych profili VPN.</string>
     <string name="no_profile_selected">Nie wybrano profilu</string>
     <string name="one_profile_selected">Wybrano jeden profil</string>
     <string name="x_profiles_selected">Wzbrano %1$d profile</string>
 
     <!-- VPN profile details -->
     <string name="profile_edit_save">Zapisz</string>
+    <string name="profile_save_failed">Nie udało się zapisać profilu VPN</string>
     <string name="profile_edit_import">Import</string>
     <string name="profile_edit_cancel">Anuluj</string>
     <string name="profile_name_label">Nazwa profilu (opcjonalny)</string>
@@ -109,6 +111,12 @@
     <string name="profile_strict_revocation_hint">In strict mode the authentication will fail not only if the server certificate has been revoked but also if its status is unknown (e.g. because OCSP failed and no valid CRL was available).</string>
     <string name="profile_rsa_pss_label">Use RSA/PSS signatures</string>
     <string name="profile_rsa_pss_hint">Use the stronger PSS encoding instead of the classic PKCS#1 encoding for RSA signatures. Authentication will fail if the server does not support such signatures.</string>
+    <string name="profile_use_ppk_label">Użyj uzgodnionego wcześniej klucza postkwantowego (PPK)</string>
+    <string name="profile_ppk_id_label">Identyfikator PPK</string>
+    <string name="profile_ppk_id_hint">Wpisz tu tylko publiczny identyfikator. Przy pierwszym połączeniu możesz zapisać klucz na tym urządzeniu.</string>
+    <string name="profile_ppk_required_label">Wymagaj PPK</string>
+    <string name="profile_ppk_required_hint">Po wyłączeniu tej opcji połączenie VPN może zostać nawiązane bez PPK.</string>
+    <string name="profile_ppk_forget">Usuń zapamiętany PPK przy zapisywaniu tego profilu</string>
     <string name="profile_ipv6_transport_label">Use IPv6 transport addresses</string>
     <string name="profile_ipv6_transport_hint">Use IPv6 for outer transport addresses if available. Can only be enabled if UDP encapsulation for IPv6 is supported by the server. Note that the Linux kernel only supports this since version 5.8, so many servers will not support it yet.</string>
     <string name="profile_split_tunneling_label">Split tunneling</string>
@@ -147,12 +155,17 @@
     <string name="profile_import_failed_value">Invalid value in \"%1$s\"</string>
     <string name="profile_import_exists">This VPN profile already exists, its current settings will be replaced.</string>
     <string name="profile_import_shared_secret">This file contains a cleartext password. Remember to delete it after importing.</string>
+    <string name="profile_import_ppk_required">PPK jest wymagany (identyfikator %1$s). Podaj klucz przy pierwszym połączeniu. Możesz go zapisać na tym urządzeniu.</string>
+    <string name="profile_import_ppk_optional">PPK jest opcjonalny (identyfikator %1$s). Połączenie VPN może zostać nawiązane bez PPK.</string>
+    <string name="profile_import_invalid_ppk">Nieprawidłowe ustawienia PPK. Obiekt ppk może zawierać tylko publiczny identyfikator (id) i opcjonalną wartość logiczną (required). Nie umieszczaj klucza w profilu.</string>
+    <string name="profile_import_ppk_conflict">Ustawienia PPK są sprzeczne z ustawieniami istniejącego profilu. Aby zmienić identyfikator lub złagodzić wymagania, edytuj profil na tym urządzeniu.</string>
     <string name="profile_cert_import">Import certificate from VPN profile</string>
     <string name="profile_cert_alias">Certificate for \"%1$s\"</string>
     <string name="profile_profile_id">Profile ID</string>
     <string name="profile_managed">Managed profile</string>
     <!-- Warnings/Notifications in the details view -->
     <string name="alert_text_no_input_gateway">A value is required to initiate the connection</string>
+    <string name="alert_text_invalid_ppk_id">Użyj od 1 do 128 drukowalnych znaków ASCII bez spacji na początku i na końcu.</string>
     <string name="alert_text_no_input_username">Wprowadź swoją nazwę użytkownika</string>
     <string name="alert_text_nocertfound_title">Nie wybrano żadnego certyfikatu CA</string>
     <string name="alert_text_nocertfound">Wybierz lub uaktywnij jeden <i>Wybierz automatycznie</i></string>
@@ -208,6 +221,11 @@
 
     <!-- Dialogs -->
     <string name="login_title">Wprowadż hasło</string>
+    <string name="ppk_prompt">Wpisz uzgodniony wcześniej klucz postkwantowy dla identyfikatora %1$s.</string>
+    <string name="ppk_prompt_optional">Wpisz uzgodniony wcześniej klucz postkwantowy dla identyfikatora %1$s. Ten profil pozwala bramie zrezygnować z użycia klucza.</string>
+    <string name="ppk_remember">Zapamiętaj na tym urządzeniu, aby automatycznie wznawiać połączenie</string>
+    <string name="ppk_key_hint">PPK (64–128 cyfr szesnastkowych)</string>
+    <string name="ppk_invalid">Wpisz od 32 do 64 bajtów w postaci par cyfr szesnastkowych bez spacji i prefiksu.</string>
     <string name="login_username">Użytkownik</string>
     <string name="login_password">Hasło</string>
     <string name="login_confirm">Połącz</string>
@@ -219,6 +237,11 @@
     <string name="error_assessment_failed">Security assessment failed</string>
     <string name="error_generic">Nieznany błąd w czasie połączenia</string>
     <string name="error_password_missing">Password unavailable</string>
+    <string name="error_ppk_missing">Nawiąż połączenie ręcznie, aby podać uzgodniony wcześniej klucz postkwantowy</string>
+    <string name="error_ppk_storage">Nie udało się zapisać PPK na tym urządzeniu</string>
+    <string name="error_ppk_unused">Nawiązano połączenie bez PPK. Klucz nie został zapisany.</string>
+    <string name="error_ppk_delete">Poprzedni klucz PPK nie jest już używany. Nie udało się usunąć zaszyfrowanego pliku z tym kluczem.</string>
+    <string name="error_ppk_unsupported">Brama VPN nie obsługuje wymaganego klucza PPK</string>
     <string name="error_certificate_unavailable">Client certificate unavailable</string>
     <string name="vpn_connected">Połączenie z VPN</string>
     <string name="vpn_profile_connected">Ten profil VPN jest obecnie połaczony!</string>

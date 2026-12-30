@@ -51,12 +51,14 @@
     <string name="delete_profile">刪除</string>
     <string name="select_profiles">選擇設定檔</string>
     <string name="profiles_deleted">選擇的設定檔已經刪除</string>
+    <string name="profiles_delete_failed">無法刪除所有選取的 VPN 設定檔。</string>
     <string name="no_profile_selected">沒有選擇設定檔</string>
     <string name="one_profile_selected">已選擇1個設定檔</string>
     <string name="x_profiles_selected">已選擇%1$d個設定檔</string>
 
     <!-- VPN profile details -->
     <string name="profile_edit_save">儲存</string>
+    <string name="profile_save_failed">無法儲存 VPN 設定檔</string>
     <string name="profile_edit_import">匯入</string>
     <string name="profile_edit_cancel">取消</string>
     <string name="profile_name_label">設定檔名稱(選填)</string>
@@ -103,6 +105,12 @@
     <string name="profile_strict_revocation_hint">In strict mode the authentication will fail not only if the server certificate has been revoked but also if its status is unknown (e.g. because OCSP failed and no valid CRL was available).</string>
     <string name="profile_rsa_pss_label">Use RSA/PSS signatures</string>
     <string name="profile_rsa_pss_hint">Use the stronger PSS encoding instead of the classic PKCS#1 encoding for RSA signatures. Authentication will fail if the server does not support such signatures.</string>
+    <string name="profile_use_ppk_label">使用後量子預先共用金鑰（PPK）</string>
+    <string name="profile_ppk_id_label">PPK 識別碼</string>
+    <string name="profile_ppk_id_hint">請在這裡只填寫公開的識別碼。首次連線時，您可以將金鑰儲存在這部裝置上。</string>
+    <string name="profile_ppk_required_label">必須使用 PPK</string>
+    <string name="profile_ppk_required_hint">關閉此選項後，VPN 可能會在未使用 PPK 的情況下建立連線。</string>
+    <string name="profile_ppk_forget">儲存此設定檔時刪除已儲存的 PPK</string>
     <string name="profile_ipv6_transport_label">Use IPv6 transport addresses</string>
     <string name="profile_ipv6_transport_hint">Use IPv6 for outer transport addresses if available. Can only be enabled if UDP encapsulation for IPv6 is supported by the server. Note that the Linux kernel only supports this since version 5.8, so many servers will not support it yet.</string>
     <string name="profile_split_tunneling_label">拆分隧道</string>
@@ -141,12 +149,17 @@
     <string name="profile_import_failed_value">Invalid value in \"%1$s\"</string>
     <string name="profile_import_exists">這個VPN設定檔已經存在，當前設定檔會被覆蓋。</string>
     <string name="profile_import_shared_secret">This file contains a cleartext password. Remember to delete it after importing.</string>
+    <string name="profile_import_ppk_required">必須使用 PPK（識別碼為 %1$s）。請在首次連線時輸入金鑰。您可以將金鑰儲存在這部裝置上。</string>
+    <string name="profile_import_ppk_optional">PPK 為選用項目（識別碼為 %1$s）。VPN 可能會在未使用 PPK 的情況下建立連線。</string>
+    <string name="profile_import_invalid_ppk">PPK 設定無效。ppk 物件只能包含公開識別碼（id）和選用的布林值（required）。請勿在設定檔中加入金鑰。</string>
+    <string name="profile_import_ppk_conflict">PPK 設定與現有設定檔衝突。如要變更識別碼或放寬要求，請在這部裝置上編輯該設定檔。</string>
     <string name="profile_cert_import">從VPN設定檔匯入憑證</string>
     <string name="profile_cert_alias">\"%1$s\" 對應的憑證</string>
     <string name="profile_profile_id">Profile ID</string>
     <string name="profile_managed">Managed profile</string>
     <!-- Warnings/Notifications in the details view -->
     <string name="alert_text_no_input_gateway">請填寫必要訊息才能初始化連線</string>
+    <string name="alert_text_invalid_ppk_id">請輸入 1 到 128 個可列印的 ASCII 字元，開頭和結尾不可有空格。</string>
     <string name="alert_text_no_input_username">請輸入您的用戶名稱</string>
     <string name="alert_text_nocertfound_title">沒有選擇CA憑證</string>
     <string name="alert_text_nocertfound">請選擇一項或啟動 <i>自動選擇</i></string>
@@ -202,6 +215,11 @@
 
     <!-- Dialogs -->
     <string name="login_title">輸入密碼進行連線</string>
+    <string name="ppk_prompt">請輸入識別碼 %1$s 對應的後量子預先共用金鑰。</string>
+    <string name="ppk_prompt_optional">請輸入識別碼 %1$s 對應的後量子預先共用金鑰。此設定檔允許閘道拒絕使用這把金鑰。</string>
+    <string name="ppk_remember">在這部裝置上記住金鑰，以便自動重新連線</string>
+    <string name="ppk_key_hint">PPK（64–128 位十六進位數字）</string>
+    <string name="ppk_invalid">請輸入 32 到 64 個位元組，每個位元組以兩位十六進位數字表示，不要加上空格或前置詞。</string>
     <string name="login_username">用戶名稱</string>
     <string name="login_password">密碼</string>
     <string name="login_confirm">連線</string>
@@ -213,6 +231,11 @@
     <string name="error_assessment_failed">穩定性評估失敗</string>
     <string name="error_generic">連線中遇到不明錯誤</string>
     <string name="error_password_missing">Password unavailable</string>
+    <string name="error_ppk_missing">請手動連線以輸入後量子預先共用金鑰</string>
+    <string name="error_ppk_storage">無法在這部裝置上儲存 PPK</string>
+    <string name="error_ppk_unused">已連線，但未使用 PPK。金鑰未儲存。</string>
+    <string name="error_ppk_delete">舊的 PPK 已不再使用，但無法刪除其加密檔案。</string>
+    <string name="error_ppk_unsupported">VPN 閘道不支援此連線所需的 PPK</string>
     <string name="error_certificate_unavailable">Client certificate unavailable</string>
     <string name="vpn_connected">VPN已連線</string>
     <string name="vpn_profile_connected">這個VPN設定檔目前已經連線。</string>

@@ -410,8 +410,9 @@ METHOD(charonservice_t, get_network_manager, network_manager_t*,
  * Initiate a new connection
  *
  * @param settings			configuration settings (gets owned)
+ * @param ppk				optional PPK (gets owned)
  */
-static void initiate(settings_t *settings)
+static void initiate(settings_t *settings, chunk_t ppk)
 {
 	private_charonservice_t *this = (private_charonservice_t*)charonservice;
 
@@ -450,7 +451,7 @@ static void initiate(settings_t *settings)
 
 	this->creds->clear(this->creds);
 	DESTROY_IF(this->service);
-	this->service = android_service_create(this->creds, settings);
+	this->service = android_service_create(this->creds, settings, ppk);
 }
 
 /**
@@ -773,16 +774,44 @@ JNI_METHOD(CharonVpnService, deinitializeCharon, void)
  * Initiate SA
  */
 JNI_METHOD(CharonVpnService, initiate, void,
-	jstring jconfig)
+	jstring jconfig, jbyteArray jppk)
 {
 	settings_t *settings;
 	char *config;
+	chunk_t ppk = chunk_empty;
 
 	config = androidjni_convert_jstring(env, jconfig);
 	settings = settings_create_string(config);
-	free(config);
+	strwipe_free(config);
+	/* The settings object is empty if the configuration failed to parse. */
+	if (!settings->get_str(settings, "connection.server", NULL))
+	{
+		settings->destroy_clear(settings);
+		charonservice->update_status(charonservice,
+									 CHARONSERVICE_GENERIC_ERROR);
+		return;
+	}
+	if (jppk)
+	{
+		jsize len = (*env)->GetArrayLength(env, jppk);
 
-	initiate(settings);
+		if (len < 32 || len > 64)
+		{
+			goto failed;
+		}
+		ppk = chunk_from_byte_array(env, jppk);
+		if (androidjni_exception_occurred(env))
+		{
+			goto failed;
+		}
+	}
+	initiate(settings, ppk);
+	return;
+
+failed:
+	chunk_clear(&ppk);
+	settings->destroy_clear(settings);
+	charonservice->update_status(charonservice, CHARONSERVICE_AUTH_ERROR);
 }
 
 /**

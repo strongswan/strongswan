@@ -29,6 +29,7 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.SQLException;
 import android.net.ProxyInfo;
 import android.net.VpnService;
 import android.os.Build;
@@ -40,12 +41,14 @@ import android.security.KeyChain;
 import android.security.KeyChainException;
 import android.system.OsConstants;
 import android.util.Log;
+import android.widget.Toast;
 
 import org.strongswan.android.R;
 import org.strongswan.android.data.VpnProfile;
 import org.strongswan.android.data.VpnProfile.SelectedAppsHandling;
 import org.strongswan.android.data.VpnProfileDataSource;
 import org.strongswan.android.data.VpnProfileSource;
+import org.strongswan.android.data.VpnProfileSqlDataSource;
 import org.strongswan.android.data.VpnType.VpnTypeFeature;
 import org.strongswan.android.logic.VpnStateService.ErrorState;
 import org.strongswan.android.logic.VpnStateService.State;
@@ -68,14 +71,19 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedByInterruptException;
+import java.security.GeneralSecurityException;
 import java.security.PrivateKey;
+import java.security.ProviderException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.SortedSet;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import androidx.annotation.Keep;
 import androidx.core.app.NotificationCompat;
@@ -90,6 +98,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	private static final String NOTIFICATION_CHANNEL = "org.strongswan.android.CharonVpnService.VPN_STATE_NOTIFICATION";
 	public static final String LOG_FILE = "charon.log";
 	public static final String KEY_IS_RETRY = "retry";
+	static final String KEY_PPK = "ppk";
 	public static final int VPN_STATE_NOTIFICATION_ID = 1;
 
 	private String mLogFile;
@@ -100,6 +109,10 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	private volatile String mCurrentCertificateAlias;
 	private volatile String mCurrentUserCertificateAlias;
 	private VpnProfile mNextProfile;
+	private Ppk mNextPpk;
+	private boolean mExpectPpk;
+	private final AtomicReference<PpkStore> mPendingPpk =
+												new AtomicReference<>();
 	private volatile boolean mProfileUpdated;
 	private volatile boolean mTerminate;
 	private volatile boolean mIsDisconnecting;
@@ -143,6 +156,8 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	static final int STATE_UNREACHABLE_ERROR = 6;
 	static final int STATE_CERTIFICATE_UNAVAILABLE = 7;
 	static final int STATE_GENERIC_ERROR = 8;
+	static final int STATE_PPK_UNSUPPORTED = 9;
+	static final int STATE_CHILD_SA_UP_PPK = 10;
 
 	@Override
 	public int onStartCommand(Intent intent, int flags, int startId)
@@ -150,6 +165,8 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 		if (intent != null)
 		{
 			VpnProfile profile = null;
+			Ppk ppk = null;
+			boolean expectPpk = false;
 			boolean retry = false;
 
 			if (VPN_SERVICE_ACTION.equals(intent.getAction()))
@@ -167,9 +184,28 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 				Bundle bundle = intent.getExtras();
 				if (bundle != null)
 				{
+					expectPpk = bundle.containsKey(KEY_PPK);
+					IBinder binder = bundle.getBinder(KEY_PPK);
+					if (binder instanceof VpnStateService.PpkBinder)
+					{
+						ppk = ((VpnStateService.PpkBinder)binder).ppk;
+					}
 					profile = mDataSource.getVpnProfile(bundle.getString(VpnProfileDataSource.KEY_UUID));
 					if (profile != null)
 					{
+						String binding = bundle.getString(
+											VpnStateService.KEY_PPK_BINDING);
+						if (binding != null &&
+							!binding.equals(PpkStore.requestBinding(profile)))
+						{
+							/* Reject a stale connection request. */
+							if (ppk != null)
+							{
+								ppk.close();
+								ppk = null;
+							}
+							expectPpk = true;
+						}
 						String password = bundle.getString(VpnProfileDataSource.KEY_PASSWORD);
 						profile.setPassword(password);
 
@@ -185,7 +221,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 			{	/* delete the log file if this is not an automatic retry */
 				deleteFile(LOG_FILE);
 			}
-			setNextProfile(profile);
+			setNextProfile(profile, ppk, expectPpk);
 		}
 		return START_NOT_STICKY;
 	}
@@ -214,14 +250,14 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	public void onRevoke()
 	{	/* the system revoked the rights grated with the initial prepare() call.
 		 * called when the user clicks disconnect in the system's VPN dialog */
-		setNextProfile(null);
+		setNextProfile(null, null, false);
 	}
 
 	@Override
 	public void onDestroy()
 	{
 		mTerminate = true;
-		setNextProfile(null);
+		setNextProfile(null, null, false);
 		try
 		{
 			mConnectionHandler.join();
@@ -242,11 +278,20 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	 * Set the profile that is to be initiated next. Notify the handler thread.
 	 *
 	 * @param profile the profile to initiate
+	 * @param ppk optional one-shot key
+	 * @param expectPpk whether the connection request included a PPK handle
 	 */
-	private void setNextProfile(VpnProfile profile)
+	private void setNextProfile(VpnProfile profile, Ppk ppk, boolean expectPpk)
 	{
 		synchronized (this)
 		{
+			if (mNextPpk != null)
+			{
+				mNextPpk.close();
+			}
+			mNextPpk = ppk;
+			mPendingPpk.set(null);
+			mExpectPpk = expectPpk;
 			this.mNextProfile = profile;
 			mProfileUpdated = true;
 			notifyAll();
@@ -258,9 +303,12 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	{
 		while (true)
 		{
-			synchronized (this)
+			SettingsWriter writer = null;
+			Ppk key = null;
+			boolean expected;
+			try
 			{
-				try
+				synchronized (this)
 				{
 					while (!mProfileUpdated)
 					{
@@ -268,6 +316,9 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 					}
 
 					mProfileUpdated = false;
+					key = mNextPpk;
+					mNextPpk = null;
+					expected = mExpectPpk;
 					stopCurrentConnection();
 					if (mNextProfile == null)
 					{
@@ -305,7 +356,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 								continue;
 							}
 
-							SettingsWriter writer = new SettingsWriter();
+							writer = new SettingsWriter();
 							writer.setValue("global.language", Locale.getDefault().getLanguage());
 							writer.setValue("global.mtu", mCurrentProfile.getMTU());
 							writer.setValue("global.nat_keepalive", mCurrentProfile.getNATKeepAlive());
@@ -323,7 +374,6 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 							writer.setValue("connection.strict_revocation", (mCurrentProfile.getFlags() & VpnProfile.FLAGS_STRICT_REVOCATION) != 0);
 							writer.setValue("connection.ike_proposal", mCurrentProfile.getIkeProposal());
 							writer.setValue("connection.esp_proposal", mCurrentProfile.getEspProposal());
-							initiate(writer.serialize());
 						}
 						else
 						{
@@ -334,12 +384,176 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 						}
 					}
 				}
-				catch (InterruptedException ex)
+				/* A new request must not wait for Keystore or file I/O. */
+				if (writer != null)
 				{
-					stopCurrentConnection();
-					setState(State.DISABLED);
+					initiateConnection(writer, key, expected);
 				}
 			}
+			catch (InterruptedException ex)
+			{
+				stopCurrentConnection();
+				setState(State.DISABLED);
+			}
+			finally
+			{
+				if (key != null)
+				{
+					key.close();
+				}
+			}
+		}
+	}
+
+	private byte[] getPpk(Ppk key, boolean expected)
+	{
+		if (expected)
+		{
+			/* A lost one-shot handle must never select a previous key. */
+			return key != null ? key.take(mCurrentProfile) : null;
+		}
+		if (mCurrentProfile.getPpkRef() != null)
+		{
+			try
+			{
+				return PpkStore.load(this, mCurrentProfile);
+			}
+			catch (GeneralSecurityException | IOException |
+				   ProviderException | SecurityException e)
+			{
+				/* The provider may be temporarily unavailable. */
+			}
+		}
+		return null;
+	}
+
+	private void initiateConnection(SettingsWriter writer, Ppk key,
+									boolean expected)
+	{
+		if (mCurrentProfile.getPpkId() == null && !expected)
+		{
+			synchronized (this)
+			{
+				if (!mProfileUpdated)
+				{
+					initiate(writer.serialize(), null);
+				}
+			}
+			return;
+		}
+		byte[] ppk = getPpk(key, expected);
+		try
+		{
+			PpkStore pending = null;
+			boolean remember = key != null && key.isRemembered();
+			if (ppk != null && remember)
+			{
+				try
+				{
+					pending = PpkStore.prepare(mCurrentProfile, ppk);
+				}
+				catch (GeneralSecurityException | IOException |
+					   ProviderException | SecurityException e)
+				{
+					/* A manually entered key is usable without storage. */
+				}
+			}
+
+			/* Settings may have changed while waiting for the provider. */
+			VpnProfile current = ppk == null ? null :
+				mDataSource.getVpnProfile(mCurrentProfile.getUUID());
+			synchronized (this)
+			{
+				if (mProfileUpdated)
+				{
+					return;
+				}
+				if (current == null ||
+					!PpkStore.matches(mCurrentProfile, current))
+				{
+					setError(ErrorState.PPK_MISSING);
+					return;
+				}
+				if (!expected)
+				{
+					ppkStored(mCurrentProfile, current.getPpkRef());
+				}
+				else if (remember && pending == null)
+				{
+					reportPpkError(R.string.error_ppk_storage);
+				}
+				writer.setValue("connection.ppk_id", current.getPpkId());
+				writer.setValue("connection.ppk_required",
+								current.isPpkRequired());
+				mPendingPpk.set(pending);
+				initiate(writer.serialize(), ppk);
+			}
+		}
+		finally
+		{
+			if (ppk != null)
+			{
+				Arrays.fill(ppk, (byte)0);
+			}
+		}
+	}
+
+	private void ppkStored(VpnProfile profile, UUID ref)
+	{
+		synchronized (mServiceLock)
+		{
+			if (mService != null)
+			{
+				mService.ppkStored(profile, ref);
+			}
+		}
+	}
+
+	private void reportPpkError(int message)
+	{
+		Context context = getApplicationContext();
+		mHandler.post(() -> Toast.makeText(context, message,
+											Toast.LENGTH_LONG).show());
+	}
+
+	private void confirmPpk(boolean used)
+	{
+		PpkStore pending = mPendingPpk.getAndSet(null);
+		if (pending == null || mIsDisconnecting)
+		{
+			return;
+		}
+		if (!used)
+		{
+			reportPpkError(R.string.error_ppk_unused);
+			return;
+		}
+		/* Do not hold up the native callback while syncing a new record. */
+		VpnProfile profile = mCurrentProfile;
+		StrongSwanApplication.getInstance().getExecutor().execute(
+									() -> savePpk(pending, profile));
+	}
+
+	private void savePpk(PpkStore pending, VpnProfile profile)
+	{
+		/* The service may close its data source before this task finishes. */
+		VpnProfileSqlDataSource profiles = new VpnProfileSqlDataSource();
+		try
+		{
+			profiles.open();
+			UUID ref = pending.commit(getApplicationContext(), profiles);
+			if (ref != null)
+			{
+				ppkStored(profile, ref);
+			}
+		}
+		catch (IOException | SQLException | SecurityException e)
+		{
+			reportPpkError(R.string.error_ppk_storage);
+		}
+		finally
+		{
+			profiles.close();
 		}
 	}
 
@@ -621,6 +835,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	 */
 	private void setErrorDisconnect(ErrorState error)
 	{
+		mPendingPpk.set(null);
 		synchronized (mServiceLock)
 		{
 			if (mService != null)
@@ -651,10 +866,15 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 				}
 				break;
 			case STATE_CHILD_SA_UP:
+			case STATE_CHILD_SA_UP_PPK:
 				setState(State.CONNECTED);
+				confirmPpk(status == STATE_CHILD_SA_UP_PPK);
 				break;
 			case STATE_AUTH_ERROR:
 				setErrorDisconnect(ErrorState.AUTH_FAILED);
+				break;
+			case STATE_PPK_UNSUPPORTED:
+				setErrorDisconnect(ErrorState.PPK_UNSUPPORTED);
 				break;
 			case STATE_PEER_AUTH_ERROR:
 				setErrorDisconnect(ErrorState.PEER_AUTH_FAILED);
@@ -817,7 +1037,7 @@ public class CharonVpnService extends VpnService implements Runnable, VpnStateSe
 	/**
 	 * Initiate VPN, provided by libandroidbridge.so
 	 */
-	public native void initiate(String config);
+	private native void initiate(String config, byte[] ppk);
 
 	/**
 	 * Adapter for VpnService.Builder which is used to access it safely via JNI.

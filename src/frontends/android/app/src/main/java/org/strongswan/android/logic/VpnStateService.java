@@ -40,15 +40,18 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 
 import androidx.core.content.ContextCompat;
 
 public class VpnStateService extends Service
 {
+	public static final String KEY_PPK_BINDING = "ppk_binding";
 	private final HashSet<VpnStateListener> mListeners = new HashSet<VpnStateListener>();
 	private final IBinder mBinder = new LocalBinder();
 	private long mConnectionID = 0;
+	private boolean mPpkStored;
 	private Handler mHandler;
 	private VpnProfile mProfile;
 	private State mState = State.DISABLED;
@@ -80,6 +83,8 @@ public class VpnStateService extends Service
 		UNREACHABLE,
 		GENERIC_ERROR,
 		PASSWORD_MISSING,
+		PPK_MISSING,
+		PPK_UNSUPPORTED,
 		CERTIFICATE_UNAVAILABLE,
 	}
 
@@ -233,6 +238,10 @@ public class VpnStateService extends Service
 				return R.string.error_unreachable;
 			case PASSWORD_MISSING:
 				return R.string.error_password_missing;
+			case PPK_MISSING:
+				return R.string.error_ppk_missing;
+			case PPK_UNSUPPORTED:
+				return R.string.error_ppk_unsupported;
 			case CERTIFICATE_UNAVAILABLE:
 				return R.string.error_certificate_unavailable;
 			default:
@@ -283,14 +292,26 @@ public class VpnStateService extends Service
 		context.startService(intent);
 	}
 
+	/* Only the Binder handle crosses the process boundary when starting
+	 * the service. The PPK itself stays in the app process. */
+	static class PpkBinder extends Binder
+	{
+		final Ppk ppk;
+
+		PpkBinder(Ppk ppk)
+		{
+			this.ppk = ppk;
+		}
+	}
+
 	/**
 	 * Connect (or reconnect) a profile
 	 *
-	 * @param profileInfo optional profile info (basically the UUID and password), taken from the
-	 * previous profile if null
-	 * @param fromScratch true if this is a manual retry/reconnect or a completely new connection
+	 * @param profileInfo profile details, or null to reuse the previous profile
+	 * @param fromScratch true for new connections and manual retries
+	 * @param ppk one-shot key, or null to use the profile settings
 	 */
-	public void connect(Bundle profileInfo, boolean fromScratch)
+	public void connect(Bundle profileInfo, boolean fromScratch, Ppk ppk)
 	{
 		/* we assume we have the necessary permission */
 		Context context = getApplicationContext();
@@ -298,18 +319,34 @@ public class VpnStateService extends Service
 		if (profileInfo == null)
 		{
 			profileInfo = new Bundle();
-			profileInfo.putString(VpnProfileDataSource.KEY_UUID, mProfile.getUUID().toString());
+			profileInfo.putString(VpnProfileDataSource.KEY_UUID,
+								  mProfile.getUUID().toString());
+			if (mProfile.getPpkId() != null)
+			{
+				profileInfo.putString(KEY_PPK_BINDING,
+									  PpkStore.requestBinding(mProfile));
+			}
 			/* pass the previous password along */
-			profileInfo.putString(VpnProfileDataSource.KEY_PASSWORD, mProfile.getPassword());
+			profileInfo.putString(VpnProfileDataSource.KEY_PASSWORD,
+								  mProfile.getPassword());
 		}
 		if (fromScratch)
 		{
 			/* reset if this is a manual retry or a new connection */
+			resetRetryTimer();
 			mTimeoutProvider.reset();
 		}
 		else
 		{	/* mark this as an automatic retry */
 			profileInfo.putBoolean(CharonVpnService.KEY_IS_RETRY, true);
+		}
+		if (ppk != null)
+		{
+			profileInfo = new Bundle(profileInfo);
+			profileInfo.putBinder(CharonVpnService.KEY_PPK,
+								  new PpkBinder(ppk));
+			/* Clear the key if the service never receives this request. */
+			mHandler.postDelayed(ppk::close, 30000);
 		}
 		intent.putExtras(profileInfo);
 		ContextCompat.startForegroundService(context, intent);
@@ -324,26 +361,27 @@ public class VpnStateService extends Service
 		{
 			return;
 		}
-		if (mProfile.getVpnType().has(VpnType.VpnTypeFeature.USER_PASS))
+		boolean needsPassword =
+			mProfile.getVpnType().has(VpnType.VpnTypeFeature.USER_PASS) &&
+			(mProfile.getPassword() == null ||
+			 mError == ErrorState.AUTH_FAILED);
+		if (needsPassword || mProfile.getPpkId() != null ||
+			mError == ErrorState.PPK_MISSING)
 		{
-			if (mProfile.getPassword() == null ||
-				mError == ErrorState.AUTH_FAILED)
-			{	/* show a dialog if we either don't have the password or if it might be the wrong
-				 * one (which is or isn't stored with the profile, let the activity decide)  */
-				Intent intent = new Intent(this, VpnProfileControlActivity.class);
-				intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-				intent.setAction(VpnProfileControlActivity.START_PROFILE);
-				intent.putExtra(VpnProfileControlActivity.EXTRA_VPN_PROFILE_UUID, mProfile.getUUID().toString());
-				startActivity(intent);
-				/* reset the retry timer immediately in case the user needs more time to enter the password */
-				notifyListeners(() -> {
-					resetRetryTimer();
-					return true;
-				});
-				return;
-			}
+			Intent intent = new Intent(this, VpnProfileControlActivity.class);
+			intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+			intent.setAction(VpnProfileControlActivity.START_PROFILE);
+			intent.putExtra(VpnProfileControlActivity.EXTRA_VPN_PROFILE_UUID,
+							mProfile.getUUID().toString());
+			startActivity(intent);
+			/* Allow time to enter credentials. */
+			notifyListeners(() -> {
+				resetRetryTimer();
+				return true;
+			});
+			return;
 		}
-		connect(null, true);
+		connect(null, true, null);
 	}
 
 	/**
@@ -397,6 +435,7 @@ public class VpnStateService extends Service
 			{
 				resetRetryTimer();
 				VpnStateService.this.mConnectionID++;
+				mPpkStored = false;
 				VpnStateService.this.mProfile = profile;
 				VpnStateService.this.mState = State.CONNECTING;
 				VpnStateService.this.mError = ErrorState.NO_ERROR;
@@ -404,6 +443,26 @@ public class VpnStateService extends Service
 				VpnStateService.this.mRemediationInstructions.clear();
 				return true;
 			}
+		});
+	}
+
+	/* A previous connection may have used a different key. */
+	void ppkStored(VpnProfile profile, UUID ref)
+	{
+		notifyListeners(() -> {
+			if (mProfile != profile)
+			{
+				return false;
+			}
+			profile.setPpkRef(ref);
+			mPpkStored = true;
+			/* A transient error may have arrived while saving the key. */
+			if (mError != ErrorState.NO_ERROR && mRetryTimeout == 0)
+			{
+				setRetryTimer(mError);
+				return mRetryTimeout > 0;
+			}
+			return false;
 		});
 	}
 
@@ -455,7 +514,7 @@ public class VpnStateService extends Service
 					{
 						setRetryTimer(error);
 					}
-					else if (error == ErrorState.NO_ERROR)
+					else if (error == ErrorState.NO_ERROR || !canRetry(error))
 					{
 						resetRetryTimer();
 					}
@@ -520,10 +579,41 @@ public class VpnStateService extends Service
 	}
 
 	/**
+	 * Only retry transient errors for a PPK profile if the connection
+	 * used a saved key. The VPN service checks it again on retry.
+	 */
+	private boolean canRetry(ErrorState error)
+	{
+		if (error == ErrorState.PPK_MISSING ||
+			error == ErrorState.PPK_UNSUPPORTED)
+		{
+			return false;
+		}
+		if (mProfile == null || mProfile.getPpkId() == null)
+		{
+			return true;
+		}
+		switch (error)
+		{
+			case LOOKUP_FAILED:
+			case UNREACHABLE:
+			case GENERIC_ERROR:
+			case CERTIFICATE_UNAVAILABLE:
+				return mPpkStored;
+			default:
+				return false;
+		}
+	}
+
+	/**
 	 * Sets the retry timer
 	 */
 	private void setRetryTimer(ErrorState error)
 	{
+		if (!canRetry(error))
+		{
+			return;
+		}
 		mRetryTimeout = mRetryIn = mTimeoutProvider.getTimeout(error);
 		if (mRetryTimeout <= 0)
 		{
@@ -537,6 +627,7 @@ public class VpnStateService extends Service
 	 */
 	private void resetRetryTimer()
 	{
+		mHandler.removeMessages(RETRY_MSG);
 		mRetryTimeout = 0;
 		mRetryIn = 0;
 	}
@@ -576,7 +667,7 @@ public class VpnStateService extends Service
 			}
 			else
 			{
-				mService.get().connect(null, false);
+				mService.get().connect(null, false, null);
 			}
 		}
 	}

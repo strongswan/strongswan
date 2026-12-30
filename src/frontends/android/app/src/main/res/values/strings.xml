@@ -55,12 +55,14 @@
     <string name="delete_profile">Delete</string>
     <string name="select_profiles">Select profiles</string>
     <string name="profiles_deleted">Selected profiles deleted</string>
+    <string name="profiles_delete_failed">Could not delete all selected VPN profiles.</string>
     <string name="no_profile_selected">No profile selected</string>
     <string name="one_profile_selected">One profile selected</string>
     <string name="x_profiles_selected">%1$d profiles selected</string>
 
     <!-- VPN profile details -->
     <string name="profile_edit_save">Save</string>
+    <string name="profile_save_failed">Could not save the VPN profile</string>
     <string name="profile_edit_import">Import</string>
     <string name="profile_edit_cancel">Cancel</string>
     <string name="profile_name_label">Profile name (optional)</string>
@@ -107,6 +109,12 @@
     <string name="profile_strict_revocation_hint">In strict mode the authentication will fail not only if the server certificate has been revoked but also if its status is unknown (e.g. because OCSP failed and no valid CRL was available).</string>
     <string name="profile_rsa_pss_label">Use RSA/PSS signatures</string>
     <string name="profile_rsa_pss_hint">Use the stronger PSS encoding instead of the classic PKCS#1 encoding for RSA signatures. Authentication will fail if the server does not support such signatures.</string>
+    <string name="profile_use_ppk_label">Use a post-quantum preshared key (PPK)</string>
+    <string name="profile_ppk_id_label">PPK identifier</string>
+    <string name="profile_ppk_id_hint">Enter only the public identifier here. You can save the key on this device when you first connect.</string>
+    <string name="profile_ppk_required_label">Require a PPK</string>
+    <string name="profile_ppk_required_hint">If you turn this off, the VPN may connect without a PPK.</string>
+    <string name="profile_ppk_forget">Forget saved PPK when saving this profile</string>
     <string name="profile_ipv6_transport_label">Use IPv6 transport addresses</string>
     <string name="profile_ipv6_transport_hint">Use IPv6 for outer transport addresses if available. Can only be enabled if UDP encapsulation for IPv6 is supported by the server. Note that the Linux kernel only supports this since version 5.8, so many servers will not support it yet.</string>
     <string name="profile_split_tunneling_label">Split tunneling</string>
@@ -145,12 +153,17 @@
     <string name="profile_import_failed_value">Invalid value in \"%1$s\"</string>
     <string name="profile_import_exists">This VPN profile already exists, its current settings will be replaced.</string>
     <string name="profile_import_shared_secret">This file contains a cleartext password. Remember to delete it after importing.</string>
+    <string name="profile_import_ppk_required">PPK required (ID %1$s). Enter the key when you first connect. You can save it on this device.</string>
+    <string name="profile_import_ppk_optional">PPK optional (ID %1$s). The VPN may connect without a PPK.</string>
+    <string name="profile_import_invalid_ppk">Invalid PPK settings. The ppk object may contain only a public identifier (id) and an optional boolean (required). Keep the key out of the profile.</string>
+    <string name="profile_import_ppk_conflict">The PPK settings conflict with an existing profile. To change the identifier or relax the policy, edit the profile on this device.</string>
     <string name="profile_cert_import">Import certificate from VPN profile</string>
     <string name="profile_cert_alias">Certificate for \"%1$s\"</string>
     <string name="profile_profile_id">Profile ID</string>
     <string name="profile_managed">Managed profile</string>
     <!-- Warnings/Notifications in the details view -->
     <string name="alert_text_no_input_gateway">A value is required to initiate the connection</string>
+    <string name="alert_text_invalid_ppk_id">Use 1 to 128 printable ASCII characters with no spaces at the beginning or end.</string>
     <string name="alert_text_no_input_username">Please enter your username </string>
     <string name="alert_text_nocertfound_title">No CA certificate selected</string>
     <string name="alert_text_nocertfound">Please select one or activate <i>Select automatically</i></string>
@@ -206,6 +219,11 @@
 
     <!-- Dialogs -->
     <string name="login_title">Enter password to connect</string>
+    <string name="ppk_prompt">Enter the post-quantum preshared key for ID %1$s.</string>
+    <string name="ppk_prompt_optional">Enter the post-quantum preshared key for ID %1$s. This profile allows the gateway to decline it.</string>
+    <string name="ppk_remember">Remember on this device for automatic reconnection</string>
+    <string name="ppk_key_hint">PPK (64–128 hex digits)</string>
+    <string name="ppk_invalid">Enter 32 to 64 bytes as pairs of hexadecimal digits without spaces or a prefix.</string>
     <string name="login_username">Username</string>
     <string name="login_password">Password</string>
     <string name="login_confirm">Connect</string>
@@ -217,6 +235,11 @@
     <string name="error_assessment_failed">Security assessment failed</string>
     <string name="error_generic">Unspecified failure while connecting</string>
     <string name="error_password_missing">Password unavailable</string>
+    <string name="error_ppk_missing">Connect manually to enter the post-quantum preshared key</string>
+    <string name="error_ppk_storage">Could not save the PPK on this device</string>
+    <string name="error_ppk_unused">Connected without a PPK. The key was not saved.</string>
+    <string name="error_ppk_delete">The old PPK is no longer used. Its encrypted file could not be removed.</string>
+    <string name="error_ppk_unsupported">The VPN gateway does not support the required PPK</string>
     <string name="error_certificate_unavailable">Client certificate unavailable</string>
     <string name="vpn_connected">VPN connected</string>
     <string name="vpn_profile_connected">This VPN profile is currently connected!</string>

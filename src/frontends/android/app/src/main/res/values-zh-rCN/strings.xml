@@ -51,12 +51,14 @@
     <string name="delete_profile">删除</string>
     <string name="select_profiles">选择配置</string>
     <string name="profiles_deleted">所选配置已删除</string>
+    <string name="profiles_delete_failed">未能删除所有选中的 VPN 配置。</string>
     <string name="no_profile_selected">未选择配置</string>
     <string name="one_profile_selected">已选择1项配置</string>
     <string name="x_profiles_selected">已选择%1$d项配置</string>
 
     <!-- VPN profile details -->
     <string name="profile_edit_save">保存</string>
+    <string name="profile_save_failed">无法保存 VPN 配置</string>
     <string name="profile_edit_import">导入</string>
     <string name="profile_edit_cancel">取消</string>
     <string name="profile_name_label">配置名称 (可选)</string>
@@ -103,6 +105,12 @@
     <string name="profile_strict_revocation_hint">在严格模式下，身份验证不仅在服务器证书已被吊销的情况下会失败，而且在其状态未知的情况下也会失败（例如，因为OCSP失败且没有有效的CRL可用）。</string>
     <string name="profile_rsa_pss_label">使用RSA/PSS签名</string>
     <string name="profile_rsa_pss_hint">对RSA签名使用更强的PSS编码，而不是经典的PKCS#1编码。如果服务器不支持此类签名，身份验证将失败。</string>
+    <string name="profile_use_ppk_label">使用后量子预共享密钥（PPK）</string>
+    <string name="profile_ppk_id_label">PPK 标识符</string>
+    <string name="profile_ppk_id_hint">此处仅填写公开的标识符。首次连接时，您可以将密钥保存在此设备上。</string>
+    <string name="profile_ppk_required_label">必须使用 PPK</string>
+    <string name="profile_ppk_required_hint">关闭此选项后，VPN 可能在不使用 PPK 的情况下建立连接。</string>
+    <string name="profile_ppk_forget">保存此配置时删除已存储的 PPK</string>
     <string name="profile_ipv6_transport_label">使用IPv6传输地址</string>
     <string name="profile_ipv6_transport_hint">使用IPv6作为外部传输地址（如果可用）。仅当服务器支持IPv6的UDP封装时才能启用。请注意，Linux内核仅从5.8版开始支持此功能，因此许多服务器还不支持它。</string>
     <string name="profile_split_tunneling_label">拆分隧道</string>
@@ -141,12 +149,17 @@
     <string name="profile_import_failed_value">无效的值： \"%1$s\"</string>
     <string name="profile_import_exists">此VPN配置已经存在，当前设定将被覆盖。</string>
     <string name="profile_import_shared_secret">This file contains a cleartext password. Remember to delete it after importing.</string>
+    <string name="profile_import_ppk_required">必须使用 PPK（标识符为 %1$s）。请在首次连接时输入密钥。您可以将密钥保存在此设备上。</string>
+    <string name="profile_import_ppk_optional">PPK 为可选项（标识符为 %1$s）。VPN 可能在不使用 PPK 的情况下建立连接。</string>
+    <string name="profile_import_invalid_ppk">PPK 设置无效。ppk 对象只能包含公开标识符（id）和可选的布尔值（required）。请勿在配置中包含密钥。</string>
+    <string name="profile_import_ppk_conflict">PPK 设置与现有配置冲突。如需更改标识符或放宽要求，请在此设备上编辑该配置。</string>
     <string name="profile_cert_import">从VPN配置导入证书</string>
     <string name="profile_cert_alias">\"%1$s\" 所对应的证书</string>
     <string name="profile_profile_id">配置文件ID</string>
     <string name="profile_managed">Managed profile</string>
     <!-- Warnings/Notifications in the details view -->
     <string name="alert_text_no_input_gateway">必填信息以初始化连接</string>
+    <string name="alert_text_invalid_ppk_id">请输入 1 到 128 个可打印的 ASCII 字符，开头和结尾不能有空格。</string>
     <string name="alert_text_no_input_username">请输入您的用户名</string>
     <string name="alert_text_nocertfound_title">未选择CA证书</string>
     <string name="alert_text_nocertfound">请选择一项或激活 <i>自动选择</i></string>
@@ -202,6 +215,11 @@
 
     <!-- Dialogs -->
     <string name="login_title">输入密码用于连接</string>
+    <string name="ppk_prompt">请输入标识符 %1$s 对应的后量子预共享密钥。</string>
+    <string name="ppk_prompt_optional">请输入标识符 %1$s 对应的后量子预共享密钥。此配置允许网关拒绝使用该密钥。</string>
+    <string name="ppk_remember">在此设备上记住密钥，以便自动重新连接</string>
+    <string name="ppk_key_hint">PPK（64–128 位十六进制数字）</string>
+    <string name="ppk_invalid">请输入 32 到 64 个字节，每个字节用两位十六进制数字表示，不要添加空格或前缀。</string>
     <string name="login_username">用户名</string>
     <string name="login_password">密码</string>
     <string name="login_confirm">连接</string>
@@ -213,6 +231,11 @@
     <string name="error_assessment_failed">可靠性评估失败</string>
     <string name="error_generic">连接中遭遇未知失败</string>
     <string name="error_password_missing">密码不可用</string>
+    <string name="error_ppk_missing">请手动连接以输入后量子预共享密钥</string>
+    <string name="error_ppk_storage">无法在此设备上保存 PPK</string>
+    <string name="error_ppk_unused">已连接，但未使用 PPK。密钥未保存。</string>
+    <string name="error_ppk_delete">旧的 PPK 已不再使用，但无法删除其加密文件。</string>
+    <string name="error_ppk_unsupported">VPN 网关不支持此连接所需的 PPK</string>
     <string name="error_certificate_unavailable">客户端证书不可用</string>
     <string name="vpn_connected">VPN已连接</string>
     <string name="vpn_profile_connected">此VPN配置目前已连接。</string>

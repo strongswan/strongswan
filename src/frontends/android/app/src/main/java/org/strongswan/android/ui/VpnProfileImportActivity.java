@@ -71,6 +71,7 @@ import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.UUID;
 
 import javax.net.ssl.SSLHandshakeException;
@@ -105,6 +106,7 @@ public class VpnProfileImportActivity extends AppCompatActivity
 	private TextView mName;
 	private TextView mGateway;
 	private TextView mSelectVpnType;
+	private TextView mPpkSummary;
 	private ViewGroup mUsernamePassword;
 	private EditText mUsername;
 	private TextInputLayoutHelper mUsernameWrap;
@@ -214,6 +216,7 @@ public class VpnProfileImportActivity extends AppCompatActivity
 		mName = findViewById(R.id.name);
 		mGateway = findViewById(R.id.gateway);
 		mSelectVpnType = findViewById(R.id.vpn_type);
+		mPpkSummary = findViewById(R.id.ppk_summary);
 
 		mUsernamePassword = findViewById(R.id.username_password_group);
 		mUsername = findViewById(R.id.username);
@@ -337,31 +340,46 @@ public class VpnProfileImportActivity extends AppCompatActivity
 		LoaderManager.getInstance(this).initLoader(PROFILE_LOADER, args, mProfileLoaderCallbacks);
 	}
 
+	private void showImportError(String message)
+	{
+		mExistsWarning.setVisibility(View.VISIBLE);
+		mExistsWarning.setText(message);
+		mHideImport = true;
+		invalidateOptionsMenu();
+	}
+
 	public void handleProfile(ProfileLoadResult data)
 	{
 		mProgressBar.hide();
 
 		mProfile = null;
-		if (data != null && data.ThrownException == null)
+		if (data != null && data.Profile != null &&
+			data.ThrownException == null)
 		{
+			JSONObject obj;
 			try
 			{
-				JSONObject obj = new JSONObject(data.Profile);
+				obj = new JSONObject(data.Profile);
+			}
+			catch (JSONException e)
+			{	/* Syntax errors may include secrets from the file. */
+				showImportError(getString(R.string.profile_import_failed));
+				return;
+			}
+			try
+			{
 				mProfile = parseProfile(obj);
 			}
 			catch (JSONException e)
 			{
-				mExistsWarning.setVisibility(View.VISIBLE);
-				mExistsWarning.setText(e.getLocalizedMessage());
-				mHideImport = true;
-				invalidateOptionsMenu();
+				showImportError(e.getLocalizedMessage());
 				return;
 			}
 		}
 		if (mProfile == null)
 		{
 			String error = null;
-			if (data.ThrownException != null)
+			if (data != null && data.ThrownException != null)
 			{
 				try
 				{
@@ -396,12 +414,26 @@ public class VpnProfileImportActivity extends AppCompatActivity
 			return;
 		}
 		mExisting = mDataSource.getVpnProfile(mProfile.getUUID());
+		if (!mProfile.canReplacePpk(mExisting))
+		{
+			showImportError(getString(R.string.profile_import_ppk_conflict));
+			return;
+		}
 		mExistsWarning.setVisibility(mExisting != null ? View.VISIBLE : View.GONE);
 
 		mBasicDataGroup.setVisibility(View.VISIBLE);
 		mName.setText(mProfile.getName());
 		mGateway.setText(mProfile.getGateway());
 		mSelectVpnType.setText(getResources().getStringArray(R.array.vpn_types)[mProfile.getVpnType().ordinal()]);
+		String ppkId = mProfile.getPpkId();
+		mPpkSummary.setVisibility(ppkId != null ? View.VISIBLE : View.GONE);
+		if (ppkId != null)
+		{
+			int summary = mProfile.isPpkRequired()
+						  ? R.string.profile_import_ppk_required
+						  : R.string.profile_import_ppk_optional;
+			mPpkSummary.setText(getString(summary, ppkId));
+		}
 
 		mUsernamePassword.setVisibility(mProfile.getVpnType().has(VpnTypeFeature.USER_PASS) ? View.VISIBLE : View.GONE);
 		if (mProfile.getVpnType().has(VpnTypeFeature.USER_PASS))
@@ -483,6 +515,12 @@ public class VpnProfileImportActivity extends AppCompatActivity
 
 	private ParsedVpnProfile parseProfile(JSONObject obj) throws JSONException
 	{
+		ParsedVpnProfile profile = new ParsedVpnProfile();
+		if (!profile.parsePpk(obj))
+		{
+			String error = getString(R.string.profile_import_invalid_ppk);
+			throw new JSONException(error);
+		}
 		UUID uuid;
 		try
 		{
@@ -492,8 +530,7 @@ public class VpnProfileImportActivity extends AppCompatActivity
 		{
 			throw new JSONException(getString(R.string.profile_import_failed_value, "uuid"));
 		}
-		ParsedVpnProfile profile = new ParsedVpnProfile();
-		Integer flags = 0;
+		int flags = profile.getFlags();
 
 		profile.setUUID(uuid);
 		profile.setName(obj.getString("name"));
@@ -695,18 +732,32 @@ public class VpnProfileImportActivity extends AppCompatActivity
 	 */
 	private void saveProfile()
 	{
-		if (verifyInput())
+		if (mProfile != null && !mHideImport && verifyInput())
 		{
 			updateProfileData();
 			if (mExisting != null)
 			{
-				mProfile.setUUID(mExisting.getUUID());
-				mProfile.setDataSource(mExisting.getDataSource());
-				mDataSource.updateVpnProfile(mProfile);
+				/* Check the local policy again after the import preview. */
+				UUID uuid = mProfile.getUUID();
+				VpnProfile current = mDataSource.getVpnProfile(uuid);
+				if (current == null || current.getId() != mExisting.getId() ||
+					!mProfile.canReplacePpk(current))
+				{
+					showImportError(
+						getString(R.string.profile_import_ppk_conflict));
+					return;
+				}
+				mProfile.setDataSource(current.getDataSource());
+				if (!mDataSource.updateVpnProfile(mProfile, current, false))
+				{
+					showImportError(getString(R.string.profile_save_failed));
+					return;
+				}
 			}
-			else
+			else if (mDataSource.insertProfile(mProfile) == null)
 			{
-				mDataSource.insertProfile(mProfile);
+				showImportError(getString(R.string.profile_save_failed));
+				return;
 			}
 			if (mCertEntry != null)
 			{
@@ -1032,9 +1083,81 @@ public class VpnProfileImportActivity extends AppCompatActivity
 		return data;
 	}
 
-	private class ParsedVpnProfile extends VpnProfile
+	static class ParsedVpnProfile extends VpnProfile
 	{
 		public byte[] Certificate;
 		public byte[] PKCS12;
+
+		/* Reject alternate PPK fields instead of silently ignoring a key or
+		 * a mandatory policy supplied in the wrong place. */
+		private boolean hasUnsupportedPpk(JSONObject obj, boolean root)
+		{
+			if (obj != null)
+			{
+				for (Iterator<String> it = obj.keys(); it.hasNext();)
+				{
+					String key = it.next();
+					if (key.regionMatches(true, 0, "ppk", 0, 3) &&
+						!(root && key.equals("ppk")))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		boolean parsePpk(JSONObject obj)
+		{
+			if (hasUnsupportedPpk(obj, true) ||
+				hasUnsupportedPpk(obj.optJSONObject("local"), false) ||
+				hasUnsupportedPpk(obj.optJSONObject("remote"), false))
+			{
+				return false;
+			}
+			if (!obj.has("ppk"))
+			{
+				return true;
+			}
+
+			JSONObject ppk = obj.optJSONObject("ppk");
+			if (ppk == null || ppk.length() != (ppk.has("required") ? 2 : 1))
+			{	/* Only the identifier and the optional policy are allowed. */
+				return false;
+			}
+			Object id = ppk.opt("id");
+			Object required = ppk.has("required")
+							  ? ppk.opt("required") : Boolean.TRUE;
+			if (!(id instanceof String) || !isValidPpkId((String)id) ||
+				!(required instanceof Boolean))
+			{
+				return false;
+			}
+			setPpkId((String)id);
+			if (!(Boolean)required)
+			{
+				setFlags(getFlags() | FLAGS_PPK_OPTIONAL);
+			}
+			return true;
+		}
+
+		/**
+		 * Changing an existing identifier or relaxing the policy requires
+		 * an explicit edit on the device. Managed settings are read-only.
+		 */
+		boolean canReplacePpk(VpnProfile existing)
+		{
+			if (existing == null)
+			{
+				return true;
+			}
+			if (existing.isReadOnly())
+			{
+				return existing.getPpkId() == null && getPpkId() == null;
+			}
+			return existing.getPpkId() == null ||
+				   (existing.getPpkId().equals(getPpkId()) &&
+					(!existing.isPpkRequired() || isPpkRequired()));
+		}
 	}
 }

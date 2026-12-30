@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright (C) 2026 strongSwan contributors
+
+    Copyright (C) secunet Security Networks AG
+
+    This program is free software; you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by the
+    Free Software Foundation; either version 2 of the License, or (at your
+    option) any later version.  See <http://www.fsf.org/copyleft/gpl.txt>.
+
+    This program is distributed in the hope that it will be useful, but
+    WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+    or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+    for more details.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/ppk_settings"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <org.strongswan.android.ui.widget.TextInputLayoutHelper
+        android:id="@+id/ppk_id_wrap"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:hint="@string/profile_ppk_id_label"
+        app:helper_text="@string/profile_ppk_id_hint">
+
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/ppk_id"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="textNoSuggestions"
+            android:singleLine="true" />
+
+    </org.strongswan.android.ui.widget.TextInputLayoutHelper>
+
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/ppk_required"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:checked="true"
+        android:text="@string/profile_ppk_required_label" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_marginBottom="10dp"
+        android:text="@string/profile_ppk_required_hint"
+        android:textSize="12sp" />
+
+    <CheckBox
+        android:id="@+id/ppk_forget"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:saveEnabled="false"
+        android:text="@string/profile_ppk_forget"
+        android:visibility="gone" />
+
+</LinearLayout>

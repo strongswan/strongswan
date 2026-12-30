@@ -36,6 +36,8 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.WindowManager;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.Toast;
 
@@ -44,7 +46,10 @@ import org.strongswan.android.data.VpnProfile;
 import org.strongswan.android.data.VpnProfileDataSource;
 import org.strongswan.android.data.VpnProfileSource;
 import org.strongswan.android.data.VpnType.VpnTypeFeature;
+import org.strongswan.android.logic.Ppk;
+import org.strongswan.android.logic.PpkStore;
 import org.strongswan.android.logic.VpnStateService;
+import org.strongswan.android.logic.VpnStateService.ErrorState;
 import org.strongswan.android.logic.VpnStateService.State;
 import org.strongswan.android.utils.Constants;
 
@@ -70,6 +75,8 @@ public class VpnProfileControlActivity extends AppCompatActivity
 	private static final String WAITING_FOR_RESULT = "WAITING_FOR_RESULT";
 	private static final String PROFILE_NAME = "PROFILE_NAME";
 	private static final String PROFILE_REQUIRES_PASSWORD = "REQUIRES_PASSWORD";
+	private static final String PROFILE_PPK_REQUIRED = "PPK_REQUIRED";
+	private static final String PROFILE_PPK_STORED = "PPK_STORED";
 	private static final String PROFILE_CERTIFICATE_MISSING = "CERTIFICATE_MISSING";
 	private static final String PROFILE_RECONNECT = "RECONNECT";
 	private static final String PROFILE_DISCONNECT = "DISCONNECT";
@@ -77,6 +84,7 @@ public class VpnProfileControlActivity extends AppCompatActivity
 
 	private Bundle mProfileInfo;
 	private boolean mWaitingForResult;
+	private boolean mIntentPending;
 	private VpnStateService mService;
 	private final ServiceConnection mServiceConnection = new ServiceConnection()
 	{
@@ -139,6 +147,16 @@ public class VpnProfileControlActivity extends AppCompatActivity
 		}
 		this.bindService(new Intent(this, VpnStateService.class),
 						 mServiceConnection, Service.BIND_AUTO_CREATE);
+	}
+
+	@Override
+	protected void onPostResume()
+	{
+		super.onPostResume();
+		if (mIntentPending && mService != null)
+		{
+			handleIntent();
+		}
 	}
 
 	@Override
@@ -239,9 +257,42 @@ public class VpnProfileControlActivity extends AppCompatActivity
 	{
 		if (mProfileInfo != null && mService != null)
 		{
-			mService.connect(mProfileInfo, true);
+			if (needsPpk(mProfileInfo))
+			{	/* Ask for the key after all permissions have been granted. */
+				PpkDialog dialog = new PpkDialog();
+				/* Fragment arguments are saved across recreation. Keep the
+				 * password in the activity until the user confirms. */
+				Bundle info = new Bundle(mProfileInfo);
+				info.remove(VpnProfileDataSource.KEY_PASSWORD);
+				dialog.setArguments(info);
+				dialog.show(getSupportFragmentManager(), DIALOG_TAG);
+				return;
+			}
+			mService.connect(mProfileInfo, true, null);
 		}
 		finish();
+	}
+
+	private boolean needsPpk(Bundle info)
+	{
+		if (info.getString(VpnProfileDataSource.KEY_PPK_ID) == null)
+		{
+			return false;
+		}
+		if (!info.getBoolean(PROFILE_PPK_STORED))
+		{
+			return true;
+		}
+		/* Allow replacing an unreadable or rejected key on manual retry. */
+		VpnProfile previous = mService.getProfile();
+		ErrorState error = mService.getErrorState();
+		String uuid = info.getString(VpnProfileDataSource.KEY_UUID);
+		if (previous == null || !previous.getUUID().toString().equals(uuid))
+		{
+			return false;
+		}
+		return error == ErrorState.PPK_MISSING ||
+			   error == ErrorState.AUTH_FAILED;
 	}
 
 	/**
@@ -311,7 +362,7 @@ public class VpnProfileControlActivity extends AppCompatActivity
 		{
 			return false;
 		}
-		if (mService.getErrorState() != VpnStateService.ErrorState.NO_ERROR)
+		if (mService.getErrorState() != ErrorState.NO_ERROR)
 		{	/* allow reconnecting (even to a different profile) without confirmation if there is an error */
 			return false;
 		}
@@ -329,6 +380,17 @@ public class VpnProfileControlActivity extends AppCompatActivity
 		profileInfo.putString(VpnProfileDataSource.KEY_UUID, profile.getUUID().toString());
 		profileInfo.putString(VpnProfileDataSource.KEY_USERNAME, profile.getUsername());
 		profileInfo.putString(VpnProfileDataSource.KEY_PASSWORD, profile.getPassword());
+		String ppkId = profile.getPpkId();
+		if (ppkId != null)
+		{
+			profileInfo.putString(VpnProfileDataSource.KEY_PPK_ID, ppkId);
+			profileInfo.putBoolean(PROFILE_PPK_REQUIRED,
+								   profile.isPpkRequired());
+			profileInfo.putBoolean(PROFILE_PPK_STORED,
+								   profile.getPpkRef() != null);
+			profileInfo.putString(VpnStateService.KEY_PPK_BINDING,
+								  PpkStore.requestBinding(profile));
+		}
 		profileInfo.putBoolean(PROFILE_REQUIRES_PASSWORD, profile.getVpnType().has(VpnTypeFeature.USER_PASS));
 		profileInfo.putBoolean(PROFILE_CERTIFICATE_MISSING, profile.getVpnType().has(VpnTypeFeature.CERTIFICATE) &&
 							   profile.getUserCertificateAlias() == null);
@@ -461,6 +523,12 @@ public class VpnProfileControlActivity extends AppCompatActivity
 	 */
 	private void handleIntent()
 	{
+		/* Binding may complete after fragment state has been saved. */
+		mIntentPending = getSupportFragmentManager().isStateSaved();
+		if (mIntentPending || isFinishing() || isDestroyed())
+		{
+			return;
+		}
 		Intent intent = getIntent();
 
 		if (START_PROFILE.equals(intent.getAction()))
@@ -625,6 +693,92 @@ public class VpnProfileControlActivity extends AppCompatActivity
 		public void onCancel(DialogInterface dialog)
 		{
 			getActivity().finish();
+		}
+	}
+
+	/**
+	 * Request the PPK separately from any credentials saved in the profile.
+	 */
+	public static class PpkDialog extends AppCompatDialogFragment
+	{
+		private EditText mKey;
+
+		@NonNull
+		@Override
+		public Dialog onCreateDialog(Bundle savedInstanceState)
+		{
+			Bundle profile = requireArguments();
+			String uuid = profile.getString(VpnProfileDataSource.KEY_UUID);
+			String id = profile.getString(VpnProfileDataSource.KEY_PPK_ID);
+			boolean required = profile.getBoolean(PROFILE_PPK_REQUIRED, true);
+			int prompt = required ? R.string.ppk_prompt
+								  : R.string.ppk_prompt_optional;
+			LayoutInflater inflater = requireActivity().getLayoutInflater();
+			View view = inflater.inflate(R.layout.ppk_dialog, null);
+			mKey = view.findViewById(R.id.ppk_key);
+			CheckBox remember = view.findViewById(R.id.ppk_remember);
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+			{
+				view.setImportantForContentCapture(
+					View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+			}
+			AlertDialog dialog = new AlertDialog.Builder(requireContext())
+				.setTitle(profile.getString(PROFILE_NAME))
+				.setMessage(getString(prompt, id))
+				.setView(view)
+				.setPositiveButton(R.string.connect, null)
+				.setNegativeButton(android.R.string.cancel,
+								   (d, which) -> requireActivity().finish())
+				.create();
+			dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+			/* Keep the dialog open if the key is invalid. */
+			View.OnClickListener connect = v -> {
+				Ppk ppk = Ppk.parse(uuid, id, required, mKey.getText(),
+									remember.isChecked());
+				confirm(uuid, ppk);
+			};
+			dialog.setOnShowListener(d -> {
+				View button = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+				button.setOnClickListener(connect);
+			});
+			return dialog;
+		}
+
+		private void confirm(String uuid, Ppk ppk)
+		{
+			mKey.getText().clear();
+			if (ppk == null)
+			{
+				mKey.setError(getString(R.string.ppk_invalid));
+				return;
+			}
+			VpnProfileControlActivity activity =
+				(VpnProfileControlActivity)requireActivity();
+			Bundle pending = activity.mProfileInfo;
+			if (activity.mService != null && pending != null &&
+				uuid.equals(pending.getString(VpnProfileDataSource.KEY_UUID)))
+			{
+				activity.mService.connect(pending, true, ppk);
+			}
+			else
+			{
+				ppk.close();
+			}
+			activity.finish();
+		}
+
+		@Override
+		public void onDestroyView()
+		{
+			mKey.getText().clear();
+			mKey = null;
+			super.onDestroyView();
+		}
+
+		@Override
+		public void onCancel(@NonNull DialogInterface dialog)
+		{
+			requireActivity().finish();
 		}
 	}
 

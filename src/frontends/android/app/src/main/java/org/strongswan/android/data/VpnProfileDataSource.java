@@ -41,6 +41,8 @@ public interface VpnProfileDataSource
 	String KEY_SPLIT_TUNNELING = "split_tunneling";
 	String KEY_LOCAL_ID = "local_id";
 	String KEY_REMOTE_ID = "remote_id";
+	String KEY_PPK_ID = "ppk_id";
+	String KEY_PPK_REF = "ppk_ref";
 	String KEY_EXCLUDED_SUBNETS = "excluded_subnets";
 	String KEY_INCLUDED_SUBNETS = "included_subnets";
 	String KEY_SELECTED_APPS = "selected_apps";
@@ -83,9 +85,12 @@ public interface VpnProfileDataSource
 	 * Updates the given VPN profile in the database.
 	 *
 	 * @param profile the profile to update
+	 * @param previous profile before editing
+	 * @param forget whether to forget the saved PPK
 	 * @return true if update succeeded, false otherwise
 	 */
-	boolean updateVpnProfile(VpnProfile profile);
+	boolean updateVpnProfile(VpnProfile profile, VpnProfile previous,
+							 boolean forget);
 
 	/**
 	 * Delete the given VPN profile from the database.

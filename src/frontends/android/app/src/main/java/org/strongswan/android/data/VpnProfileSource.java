@@ -67,9 +67,11 @@ public class VpnProfileSource implements VpnProfileDataSource
 	}
 
 	@Override
-	public boolean updateVpnProfile(VpnProfile profile)
+	public boolean updateVpnProfile(VpnProfile profile, VpnProfile previous,
+									boolean forget)
 	{
-		return profile.getDataSource().updateVpnProfile(profile);
+		return previous.getDataSource().updateVpnProfile(profile, previous,
+														  forget);
 	}
 
 	@Override

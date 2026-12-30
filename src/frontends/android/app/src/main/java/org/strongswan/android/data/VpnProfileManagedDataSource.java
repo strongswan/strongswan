@@ -78,7 +78,8 @@ public class VpnProfileManagedDataSource implements VpnProfileDataSource
 	}
 
 	@Override
-	public boolean updateVpnProfile(VpnProfile profile)
+	public boolean updateVpnProfile(VpnProfile profile, VpnProfile previous,
+									boolean forget)
 	{
 		final VpnProfile managedProfile = mManagedConfigurationService.getManagedProfiles().get(profile.getUUID().toString());
 		if (managedProfile == null)

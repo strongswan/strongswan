@@ -23,6 +23,7 @@ import android.database.Cursor;
 import android.database.SQLException;
 import android.database.sqlite.SQLiteDatabase;
 
+import org.strongswan.android.logic.PpkStore;
 import org.strongswan.android.logic.StrongSwanApplication;
 
 import java.util.ArrayList;
@@ -72,24 +73,121 @@ public class VpnProfileSqlDataSource implements VpnProfileDataSource
 		{
 			return null;
 		}
+		/* A copied profile never inherits the source profile's key. */
+		profile.setPpkRef(null);
 		profile.setDataSource(this);
 		profile.setId(insertId);
 		return profile;
 	}
 
 	@Override
-	public boolean updateVpnProfile(VpnProfile profile)
+	public boolean updateVpnProfile(VpnProfile profile, VpnProfile previous,
+									boolean forget)
 	{
-		final UUID uuid = profile.getUUID();
+		profile.setId(previous.getId());
+		UUID ref = previous.getPpkRef();
+		if (ref != null && (forget || !PpkStore.sameBinding(previous, profile)))
+		{
+			ref = null;
+		}
 		ContentValues values = ContentValuesFromVpnProfile(profile);
-		return mDatabase.update(DatabaseHelper.TABLE_VPN_PROFILE.Name, values, KEY_UUID + " = ?", new String[]{uuid.toString()}) > 0;
+		values.put(KEY_PPK_REF, ref == null ? null : ref.toString());
+
+		/* Check the policy even if no key has been saved yet. */
+		if (mDatabase.update(DatabaseHelper.TABLE_VPN_PROFILE.Name, values,
+							 selection(previous), args(previous)) == 0)
+		{
+			return false;
+		}
+		profile.setPpkRef(ref);
+		if (ref == null && previous.getPpkRef() != null)
+		{
+			PpkStore.discard(previous.getPpkRef());
+		}
+		return true;
+	}
+
+	private String selection(VpnProfile profile)
+	{
+		String row = KEY_ID + " = ? AND " + KEY_UUID + " = ? AND ";
+		if (profile.getPpkId() == null)
+		{
+			return row + KEY_PPK_ID + " IS NULL AND " + KEY_PPK_REF +
+				   " IS NULL";
+		}
+		return row + KEY_PPK_ID + " = ? AND " + KEY_FLAGS + " = ? AND " +
+			   KEY_PPK_REF +
+			   (profile.getPpkRef() == null ? " IS NULL" : " = ?");
+	}
+
+	private String[] args(VpnProfile profile)
+	{
+		String id = Long.toString(profile.getId());
+		String uuid = profile.getUUID().toString();
+		String ppk = profile.getPpkId();
+		if (ppk == null)
+		{
+			return new String[]{id, uuid};
+		}
+		String flags = Integer.toString(profile.getFlags());
+		UUID ref = profile.getPpkRef();
+		return ref == null ? new String[]{id, uuid, ppk, flags} :
+			   new String[]{id, uuid, ppk, flags, ref.toString()};
+	}
+
+	/**
+	 * Publish a fully written record only if the connection settings and
+	 * the previous key reference still match. No file I/O in this transaction.
+	 */
+	public boolean savePpk(UUID uuid, String expected, UUID ref)
+	{
+		mDatabase.beginTransaction();
+		try
+		{
+			VpnProfile current = getVpnProfile(uuid);
+			if (current == null ||
+				!expected.equals(PpkStore.requestBinding(current)))
+			{
+				return false;
+			}
+			ContentValues values = new ContentValues();
+			values.put(KEY_PPK_REF, ref.toString());
+			if (mDatabase.update(DatabaseHelper.TABLE_VPN_PROFILE.Name, values,
+								 selection(current), args(current)) == 0)
+			{
+				return false;
+			}
+			mDatabase.setTransactionSuccessful();
+			return true;
+		}
+		finally
+		{
+			mDatabase.endTransaction();
+		}
 	}
 
 	@Override
 	public boolean deleteVpnProfile(VpnProfile profile)
 	{
-		final UUID uuid = profile.getUUID();
-		return mDatabase.delete(DatabaseHelper.TABLE_VPN_PROFILE.Name, KEY_UUID + " = ?", new String[]{uuid.toString()}) > 0;
+		/* A profile in the list may have acquired a key since it was shown. */
+		if (profile.getPpkId() != null)
+		{
+			profile = getVpnProfile(profile.getUUID());
+			if (profile == null)
+			{
+				return false;
+			}
+		}
+		if (mDatabase.delete(DatabaseHelper.TABLE_VPN_PROFILE.Name,
+							 selection(profile), args(profile)) == 0)
+		{
+			return false;
+		}
+		if (profile.getPpkRef() != null)
+		{
+			PpkStore.discard(profile.getPpkRef());
+		}
+		return true;
 	}
 
 	@Override
@@ -129,6 +227,7 @@ public class VpnProfileSqlDataSource implements VpnProfileDataSource
 	private VpnProfile VpnProfileFromCursor(Cursor cursor)
 	{
 		VpnProfile profile = new VpnProfile();
+		profile.setId(cursor.getLong(cursor.getColumnIndexOrThrow(KEY_ID)));
 		profile.setUUID(UUID.fromString(cursor.getString(cursor.getColumnIndexOrThrow(KEY_UUID))));
 		profile.setName(cursor.getString(cursor.getColumnIndexOrThrow(KEY_NAME)));
 		profile.setGateway(cursor.getString(cursor.getColumnIndexOrThrow(KEY_GATEWAY)));
@@ -142,6 +241,13 @@ public class VpnProfileSqlDataSource implements VpnProfileDataSource
 		profile.setSplitTunneling(getInt(cursor, cursor.getColumnIndexOrThrow(KEY_SPLIT_TUNNELING)));
 		profile.setLocalId(cursor.getString(cursor.getColumnIndexOrThrow(KEY_LOCAL_ID)));
 		profile.setRemoteId(cursor.getString(cursor.getColumnIndexOrThrow(KEY_REMOTE_ID)));
+		int index = cursor.getColumnIndexOrThrow(KEY_PPK_ID);
+		profile.setPpkId(cursor.getString(index));
+		index = cursor.getColumnIndexOrThrow(KEY_PPK_REF);
+		if (!cursor.isNull(index))
+		{
+			profile.setPpkRef(UUID.fromString(cursor.getString(index)));
+		}
 		profile.setExcludedSubnets(cursor.getString(cursor.getColumnIndexOrThrow(KEY_EXCLUDED_SUBNETS)));
 		profile.setIncludedSubnets(cursor.getString(cursor.getColumnIndexOrThrow(KEY_INCLUDED_SUBNETS)));
 		profile.setSelectedAppsHandling(getInt(cursor, cursor.getColumnIndexOrThrow(KEY_SELECTED_APPS)));
@@ -173,6 +279,7 @@ public class VpnProfileSqlDataSource implements VpnProfileDataSource
 		values.put(KEY_SPLIT_TUNNELING, profile.getSplitTunneling());
 		values.put(KEY_LOCAL_ID, profile.getLocalId());
 		values.put(KEY_REMOTE_ID, profile.getRemoteId());
+		values.put(KEY_PPK_ID, profile.getPpkId());
 		values.put(KEY_EXCLUDED_SUBNETS, profile.getExcludedSubnets());
 		values.put(KEY_INCLUDED_SUBNETS, profile.getIncludedSubnets());
 		values.put(KEY_SELECTED_APPS, profile.getSelectedAppsHandling().getValue());

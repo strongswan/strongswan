@@ -391,6 +391,19 @@
                     android:textSize="12sp" />
 
                 <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/use_ppk"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="@string/profile_use_ppk_label" />
+
+                <ViewStub
+                    android:id="@+id/ppk_stub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout="@layout/profile_ppk_settings" />
+
+                <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/ipv6_transport"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

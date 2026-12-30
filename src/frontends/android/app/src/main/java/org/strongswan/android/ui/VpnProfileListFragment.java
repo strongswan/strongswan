@@ -342,18 +342,26 @@ public class VpnProfileListFragment extends Fragment implements MenuProvider
 				{
 					profiles.add((VpnProfile)mListView.getItemAtPosition(position));
 				}
-				String[] uuids = new String[profiles.size()];
-				for (int i = 0; i < profiles.size(); i++)
+				List<String> deleted = new ArrayList<>();
+				for (VpnProfile profile : profiles)
 				{
-					VpnProfile profile = profiles.get(i);
-					uuids[i] = profile.getUUID().toString();
-					mDataSource.deleteVpnProfile(profile);
+					if (mDataSource.deleteVpnProfile(profile))
+					{
+						deleted.add(profile.getUUID().toString());
+					}
 				}
-				Intent intent = new Intent(Constants.VPN_PROFILES_CHANGED);
-				intent.putExtra(Constants.VPN_PROFILES_MULTIPLE, uuids);
-				LocalBroadcastManager.getInstance(getActivity()).sendBroadcast(intent);
-				Toast.makeText(VpnProfileListFragment.this.getActivity(),
-							   R.string.profiles_deleted, Toast.LENGTH_SHORT).show();
+				Context context = requireContext();
+				if (!deleted.isEmpty())
+				{
+					Intent intent = new Intent(Constants.VPN_PROFILES_CHANGED);
+					String[] uuids = deleted.toArray(new String[0]);
+					intent.putExtra(Constants.VPN_PROFILES_MULTIPLE, uuids);
+					LocalBroadcastManager.getInstance(context)
+						.sendBroadcast(intent);
+				}
+				int message = deleted.size() == profiles.size() ?
+					R.string.profiles_deleted : R.string.profiles_delete_failed;
+				Toast.makeText(context, message, Toast.LENGTH_SHORT).show();
 			}
 			else
 			{

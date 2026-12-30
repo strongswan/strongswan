@@ -39,13 +39,14 @@ struct android_creds_t {
 	credential_set_t set;
 
 	/**
-	 * Add user name and password for EAP authentication
+	 * Store a shared key for the current connection.
 	 *
-	 * @param username			user name
-	 * @param password			password
+	 * @param type				type of shared key
+	 * @param id				owner of the key (cloned)
+	 * @param secret			key material (adopted)
 	 */
-	void (*add_username_password)(android_creds_t *this, char *username,
-								  char *password);
+	void (*add_shared)(android_creds_t *this, shared_key_type_t type,
+					   identification_t *id, chunk_t secret);
 
 	/**
 	 * Load the user certificate and private key

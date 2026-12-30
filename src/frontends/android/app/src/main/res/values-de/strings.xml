@@ -55,12 +55,14 @@
     <string name="delete_profile">Löschen</string>
     <string name="select_profiles">Profile auswählen</string>
     <string name="profiles_deleted">Ausgewählte Profile gelöscht</string>
+    <string name="profiles_delete_failed">Nicht alle ausgewählten VPN-Profile konnten gelöscht werden.</string>
     <string name="no_profile_selected">Kein Profil ausgewählt</string>
     <string name="one_profile_selected">Ein Profil ausgewählt</string>
     <string name="x_profiles_selected">%1$d Profile ausgewählt</string>
 
     <!-- VPN profile details -->
     <string name="profile_edit_save">Speichern</string>
+    <string name="profile_save_failed">Das VPN-Profil konnte nicht gespeichert werden</string>
     <string name="profile_edit_import">Importieren</string>
     <string name="profile_edit_cancel">Abbrechen</string>
     <string name="profile_name_label">Profilname (optional)</string>
@@ -107,6 +109,12 @@
     <string name="profile_strict_revocation_hint">Im strikten Modus schlägt die Authentisierung nicht nur dann fehl, wenn das Server-Zertifikat gesperrt wurde, sondern auch wenn der Status des Zertifikats unbekannt ist (z.B. weil OCSP fehl schlug und keine gültige CRL verfügbar war).</string>
     <string name="profile_rsa_pss_label">RSA/PSS Signaturen verwenden</string>
     <string name="profile_rsa_pss_hint">Verwendet das stärkere PSS Encoding anstatt des klassischen PKCS#1 Encoding für RSA Signaturen. Die Authentisierung wird fehlschlagen, wenn der Server solche Signaturen nicht unterstützt.</string>
+    <string name="profile_use_ppk_label">Vorab vereinbarten Post-Quanten-Schlüssel (PPK) verwenden</string>
+    <string name="profile_ppk_id_label">PPK-Kennung</string>
+    <string name="profile_ppk_id_hint">Geben Sie hier nur die öffentliche Kennung ein. Beim ersten Verbindungsaufbau können Sie den Schlüssel auf diesem Gerät speichern.</string>
+    <string name="profile_ppk_required_label">PPK voraussetzen</string>
+    <string name="profile_ppk_required_hint">Wenn Sie diese Option deaktivieren, kann die VPN-Verbindung auch ohne PPK hergestellt werden.</string>
+    <string name="profile_ppk_forget">Gespeicherten PPK beim Speichern dieses Profils löschen</string>
     <string name="profile_ipv6_transport_label">IPv6 Transport-Adressen verwenden</string>
     <string name="profile_ipv6_transport_hint">Verwende IPv6 für die äusseren Transport-Adressen, falls verfügbar. Dies kann nur aktiviert werden, wenn der Server UDP Encapsulation für IPv6 unterstützt. Zu beachten ist, dass dies beim Linux Kernel erst seit Version 5.8 der Fall ist und somit viele Server noch keine Unterstützung bieten.</string>
     <string name="profile_split_tunneling_label">Split-Tunneling</string>
@@ -145,12 +153,17 @@
     <string name="profile_import_failed_value">Ungültiger Wert in \"%1$s\"</string>
     <string name="profile_import_exists">Dieses VPN Profil existiert bereits, die bestehenden Einstellungen werden ersetzt.</string>
     <string name="profile_import_shared_secret">Diese Datei enthält ein Klartext-Passwort. Denken Sie daran, sie nach dem Importieren zu löschen.</string>
+    <string name="profile_import_ppk_required">PPK erforderlich (Kennung %1$s). Geben Sie den Schlüssel beim ersten Verbindungsaufbau ein. Sie können ihn auf diesem Gerät speichern.</string>
+    <string name="profile_import_ppk_optional">PPK optional (Kennung %1$s). Die VPN-Verbindung kann auch ohne PPK hergestellt werden.</string>
+    <string name="profile_import_invalid_ppk">Ungültige PPK-Einstellungen. Das Objekt ppk darf nur die öffentliche Kennung (id) und optional einen Wahrheitswert (required) enthalten. Der Schlüssel darf nicht im Profil stehen.</string>
+    <string name="profile_import_ppk_conflict">Die PPK-Einstellungen stehen im Konflikt mit einem vorhandenen Profil. Um die Kennung zu ändern oder die Anforderungen zu lockern, bearbeiten Sie das Profil auf diesem Gerät.</string>
     <string name="profile_cert_import">Zertifikat aus VPN Profil importieren</string>
     <string name="profile_cert_alias">Zertifikat für \"%1$s\"</string>
     <string name="profile_profile_id">Profil-ID</string>
     <string name="profile_managed">Verwaltetes Profil</string>
     <!-- Warnings/Notifications in the details view -->
     <string name="alert_text_no_input_gateway">Ein Wert wird benötigt, um die Verbindung aufbauen zu können</string>
+    <string name="alert_text_invalid_ppk_id">Verwenden Sie 1 bis 128 druckbare ASCII-Zeichen ohne Leerzeichen am Anfang oder Ende.</string>
     <string name="alert_text_no_input_username">Bitte geben Sie Ihren Benutzernamen ein</string>
     <string name="alert_text_nocertfound_title">Kein CA-Zertifikat ausgewählt</string>
     <string name="alert_text_nocertfound">Bitte wählen Sie eines aus oder aktivieren Sie <i>Automatisch wählen</i></string>
@@ -206,6 +219,11 @@
 
     <!-- Dialogs -->
     <string name="login_title">Passwort eingeben um zu verbinden</string>
+    <string name="ppk_prompt">Geben Sie den vorab vereinbarten Post-Quanten-Schlüssel für die Kennung %1$s ein.</string>
+    <string name="ppk_prompt_optional">Geben Sie den vorab vereinbarten Post-Quanten-Schlüssel für die Kennung %1$s ein. Das Gateway darf laut diesem Profil auf die Verwendung des Schlüssels verzichten.</string>
+    <string name="ppk_remember">Für die automatische Wiederverbindung auf diesem Gerät speichern</string>
+    <string name="ppk_key_hint">PPK (64–128 Hexadezimalziffern)</string>
+    <string name="ppk_invalid">Geben Sie 32 bis 64 Byte als Paare von Hexadezimalziffern ohne Leerzeichen oder Präfix ein.</string>
     <string name="login_username">Benutzername</string>
     <string name="login_password">Passwort</string>
     <string name="login_confirm">Verbinden</string>
@@ -217,6 +235,11 @@
     <string name="error_assessment_failed">Sicherheitsassessment ist fehlgeschlagen</string>
     <string name="error_generic">Unbekannter Fehler während des Verbindens</string>
     <string name="error_password_missing">Passwort nicht verfügbar</string>
+    <string name="error_ppk_missing">Stellen Sie die Verbindung manuell her, um den vorab vereinbarten Post-Quanten-Schlüssel einzugeben</string>
+    <string name="error_ppk_storage">Der PPK konnte auf diesem Gerät nicht gespeichert werden</string>
+    <string name="error_ppk_unused">Verbindung ohne PPK hergestellt. Der Schlüssel wurde nicht gespeichert.</string>
+    <string name="error_ppk_delete">Der alte PPK wird nicht mehr verwendet. Die verschlüsselte Datei mit dem Schlüssel konnte nicht gelöscht werden.</string>
+    <string name="error_ppk_unsupported">Das VPN-Gateway unterstützt den erforderlichen PPK nicht</string>
     <string name="error_certificate_unavailable">Benutzer-Zertifikat nicht verfügbar</string>
     <string name="vpn_connected">VPN verbunden</string>
     <string name="vpn_profile_connected">Dieses VPN Profil ist momentan verbunden!</string>

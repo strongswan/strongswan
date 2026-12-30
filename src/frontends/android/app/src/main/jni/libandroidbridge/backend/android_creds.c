@@ -234,18 +234,12 @@ METHOD(credential_set_t, cache_cert, void,
 	}
 }
 
-METHOD(android_creds_t, add_username_password, void,
-	private_android_creds_t *this, char *username, char *password)
+METHOD(android_creds_t, add_shared, void,
+	private_android_creds_t *this, shared_key_type_t type,
+	identification_t *id, chunk_t secret)
 {
-	shared_key_t *shared_key;
-	identification_t *id;
-	chunk_t secret;
-
-	secret = chunk_create(password, strlen(password));
-	shared_key = shared_key_create(SHARED_EAP, chunk_clone(secret));
-	id = identification_create_from_string(username);
-
-	this->creds->add_shared(this->creds, shared_key, id, NULL);
+	this->creds->add_shared(this->creds, shared_key_create(type, secret),
+							id->clone(id), NULL);
 }
 
 METHOD(credential_set_t, create_shared_enumerator, enumerator_t*,
@@ -363,7 +357,7 @@ android_creds_t *android_creds_create(char *crldir)
 				.create_cdp_enumerator = (void*)return_null,
 				.cache_cert = _cache_cert,
 			},
-			.add_username_password = _add_username_password,
+			.add_shared = _add_shared,
 			.load_user_certificate = _load_user_certificate,
 			.clear = _clear,
 			.destroy = _destroy,

@@ -39,14 +39,16 @@ public class VpnProfile implements Cloneable
 	public static final int FLAGS_STRICT_REVOCATION = 1 << 3;
 	public static final int FLAGS_RSA_PSS = 1 << 4;
 	public static final int FLAGS_IPv6_TRANSPORT = 1 << 5;
+	public static final int FLAGS_PPK_OPTIONAL = 1 << 6;
 
 	private String mName, mGateway, mUsername, mPassword, mCertificate, mUserCertificate;
 	private String mRemoteId, mLocalId, mExcludedSubnets, mIncludedSubnets, mSelectedApps;
+	private String mPpkId;
 	private String mIkeProposal, mEspProposal, mDnsServers, mProxyHost, mProxyExclusions;
 	private Integer mMTU, mPort, mProxyPort, mSplitTunneling, mNATKeepAlive, mFlags;
 	private SelectedAppsHandling mSelectedAppsHandling = SelectedAppsHandling.SELECTED_APPS_DISABLE;
 	private VpnType mVpnType;
-	private UUID mUUID;
+	private UUID mUUID, mPpkRef;
 	private long mId = -1;
 	private boolean mReadOnly;
 	private VpnProfileDataSource mDataSource;
@@ -213,6 +215,41 @@ public class VpnProfile implements Cloneable
 	public void setRemoteId(String remoteId)
 	{
 		this.mRemoteId = remoteId;
+	}
+
+	/** Opaque device-local reference. Never imported or exported. */
+	public UUID getPpkRef()
+	{
+		return mPpkRef;
+	}
+
+	public void setPpkRef(UUID ref)
+	{
+		mPpkRef = ref;
+	}
+
+	/**
+	 * The PPK identifier is public profile metadata. The key is supplied
+	 * separately when connecting and never stored in the profile.
+	 */
+	public String getPpkId()
+	{
+		return mPpkId;
+	}
+
+	public void setPpkId(String id)
+	{
+		mPpkId = id;
+	}
+
+	public static boolean isValidPpkId(String id)
+	{
+		return id != null && id.matches("[ -~]{1,128}") && id.equals(id.trim());
+	}
+
+	public boolean isPpkRequired()
+	{
+		return mPpkId != null && (getFlags() & FLAGS_PPK_OPTIONAL) == 0;
 	}
 
 	public Integer getMTU()

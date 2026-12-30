@@ -60,6 +60,11 @@ struct private_android_service_t {
 	settings_t *settings;
 
 	/**
+	 * PPK until it is transferred to the credential set
+	 */
+	chunk_t ppk;
+
+	/**
 	 * lock to safely access the TUN device fd
 	 */
 	rwlock_t *lock;
@@ -539,6 +544,8 @@ METHOD(listener_t, child_updown, bool,
 	{
 		if (up)
 		{
+			android_vpn_state_t status = CHARONSERVICE_CHILD_STATE_UP;
+
 			/* disable the hooks registered to catch initiation failures */
 			this->public.listener.ike_updown = NULL;
 			/* enable hooks to handle reauthentications */
@@ -555,10 +562,14 @@ METHOD(listener_t, child_updown, bool,
 				charonservice->update_status(charonservice,
 											 CHARONSERVICE_GENERIC_ERROR);
 				return FALSE;
-
 			}
-			charonservice->update_status(charonservice,
-										 CHARONSERVICE_CHILD_STATE_UP);
+			/* Only persist a key confirmed by the peer. Optional PPK
+			 * negotiation may have established this SA without it. */
+			if (ike_sa->has_condition(ike_sa, COND_PPK))
+			{
+				status = CHARONSERVICE_CHILD_STATE_UP_PPK;
+			}
+			charonservice->update_status(charonservice, status);
 		}
 		else
 		{
@@ -584,6 +595,21 @@ METHOD(listener_t, alert, bool,
 											 CHARONSERVICE_LOOKUP_ERROR);
 				return FALSE;
 
+			case ALERT_LOCAL_AUTH_FAILED:
+			{
+				peer_cfg_t *cfg = ike_sa->get_peer_cfg(ike_sa);
+
+				/* Failure to build the first IKE_AUTH request does not
+				 * necessarily trigger an ike_down event. */
+				if (cfg && cfg->has_option(cfg, OPT_PPK_REQUIRED) &&
+					!ike_sa->supports_extension(ike_sa, EXT_PPK))
+				{
+					charonservice->update_status(charonservice,
+												 CHARONSERVICE_PPK_UNSUPPORTED);
+					return FALSE;
+				}
+				break;
+			}
 			case ALERT_PEER_AUTH_FAILED:
 				charonservice->update_status(charonservice,
 											 CHARONSERVICE_PEER_AUTH_ERROR);
@@ -684,7 +710,8 @@ static void add_auth_cfg_pw(private_android_service_t *this,
 	}
 	auth->add(auth, AUTH_RULE_IDENTITY, id);
 
-	this->creds->add_username_password(this->creds, username, password);
+	this->creds->add_shared(this->creds, SHARED_EAP, user,
+							chunk_clone(chunk_from_str(password)));
 	peer_cfg->add_auth_cfg(peer_cfg, auth, TRUE);
 }
 
@@ -754,6 +781,42 @@ static proposal_t *parse_proposal(private_android_service_t *this,
 	return proposal;
 }
 
+/**
+ * Configure the PPK before initiating the IKE_SA.  Even if the peer is
+ * allowed to decline it, a locally configured PPK must be available.
+ */
+static bool configure_ppk(private_android_service_t *this,
+						  peer_cfg_create_t *peer)
+{
+	settings_t *settings = this->settings;
+	char *id, *required;
+	chunk_t data;
+
+	id = settings->get_str(settings, "connection.ppk_id", NULL);
+	required = settings->get_str(settings, "connection.ppk_required", NULL);
+	if (!id)
+	{
+		return !this->ppk.ptr && !required;
+	}
+	data = chunk_from_str(id);
+	if (!this->ppk.ptr || !data.len || data.len > 128 || id[0] == ' ' ||
+		id[data.len - 1] == ' ' || !chunk_printable(data, NULL, '?') ||
+		(required && !streq(required, "1") && !streq(required, "0")))
+	{
+		return FALSE;
+	}
+	/* PPK_ID_FIXED carries the literal bytes, even for strings that look
+	 * like a wildcard, an address or a typed IKE identity. */
+	peer->ppk_id = identification_create_from_encoding(ID_KEY_ID, data);
+	if (!streq(required, "0"))
+	{
+		peer->options |= OPT_PPK_REQUIRED;
+	}
+	this->creds->add_shared(this->creds, SHARED_PPK, peer->ppk_id, this->ppk);
+	this->ppk = chunk_empty;
+	return TRUE;
+}
+
 static job_requeue_t initiate(private_android_service_t *this)
 {
 	identification_t *gateway = NULL;
@@ -791,6 +854,13 @@ static job_requeue_t initiate(private_android_service_t *this)
 		.close_action = ACTION_START,
 	};
 	char *type, *remote_id;
+
+	if (!configure_ppk(this, &peer))
+	{
+		chunk_clear(&this->ppk);
+		charonservice->update_status(charonservice, CHARONSERVICE_AUTH_ERROR);
+		return JOB_REQUEUE_NONE;
+	}
 
 	/* only try once and notify the GUI since Android 5+ where we have a
 	 * blocking TUN device */
@@ -928,7 +998,8 @@ METHOD(android_service_t, destroy, void,
 	close_tun_device(this);
 	this->dns_proxy->destroy(this->dns_proxy);
 	this->lock->destroy(this->lock);
-	this->settings->destroy(this->settings);
+	this->settings->destroy_clear(this->settings);
+	chunk_clear(&this->ppk);
 	free(this);
 }
 
@@ -936,7 +1007,7 @@ METHOD(android_service_t, destroy, void,
  * See header
  */
 android_service_t *android_service_create(android_creds_t *creds,
-										  settings_t *settings)
+										  settings_t *settings, chunk_t ppk)
 {
 	private_android_service_t *this;
 
@@ -954,6 +1025,7 @@ android_service_t *android_service_create(android_creds_t *creds,
 		.lock = rwlock_create(RWLOCK_TYPE_DEFAULT),
 		.dns_proxy = android_dns_proxy_create(),
 		.settings = settings,
+		.ppk = ppk,
 		.creds = creds,
 		.tunfd = -1,
 		.mtu = settings->get_int(settings, "global.mtu", ANDROID_DEFAULT_MTU),

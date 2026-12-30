@@ -51,12 +51,14 @@
     <string name="delete_profile">Удалить</string>
     <string name="select_profiles">Выбрать профили</string>
     <string name="profiles_deleted">Выбранные профили удалены</string>
+    <string name="profiles_delete_failed">Не удалось удалить все выбранные профили VPN.</string>
     <string name="no_profile_selected">Профили не выбраны</string>
     <string name="one_profile_selected">Выбран профиль</string>
     <string name="x_profiles_selected">%1$d прифиля(ей) выбрано</string>
 
     <!-- VPN profile details -->
     <string name="profile_edit_save">Сохранить</string>
+    <string name="profile_save_failed">Не удалось сохранить профиль VPN</string>
     <string name="profile_edit_import">Import</string>
     <string name="profile_edit_cancel">Отмена</string>
     <string name="profile_name_label">Название профиля (необязательный)</string>
@@ -103,6 +105,12 @@
     <string name="profile_strict_revocation_hint">In strict mode the authentication will fail not only if the server certificate has been revoked but also if its status is unknown (e.g. because OCSP failed and no valid CRL was available).</string>
     <string name="profile_rsa_pss_label">Use RSA/PSS signatures</string>
     <string name="profile_rsa_pss_hint">Use the stronger PSS encoding instead of the classic PKCS#1 encoding for RSA signatures. Authentication will fail if the server does not support such signatures.</string>
+    <string name="profile_use_ppk_label">Использовать предварительно согласованный постквантовый ключ (PPK)</string>
+    <string name="profile_ppk_id_label">Идентификатор PPK</string>
+    <string name="profile_ppk_id_hint">Укажите здесь только открытый идентификатор. При первом подключении ключ можно сохранить на этом устройстве.</string>
+    <string name="profile_ppk_required_label">Требовать PPK</string>
+    <string name="profile_ppk_required_hint">Если отключить эту настройку, VPN сможет подключаться без PPK.</string>
+    <string name="profile_ppk_forget">Удалить сохранённый PPK при сохранении этого профиля</string>
     <string name="profile_ipv6_transport_label">Use IPv6 transport addresses</string>
     <string name="profile_ipv6_transport_hint">Use IPv6 for outer transport addresses if available. Can only be enabled if UDP encapsulation for IPv6 is supported by the server. Note that the Linux kernel only supports this since version 5.8, so many servers will not support it yet.</string>
     <string name="profile_split_tunneling_label">Split tunneling</string>
@@ -141,12 +149,17 @@
     <string name="profile_import_failed_value">Invalid value in \"%1$s\"</string>
     <string name="profile_import_exists">This VPN profile already exists, its current settings will be replaced.</string>
     <string name="profile_import_shared_secret">This file contains a cleartext password. Remember to delete it after importing.</string>
+    <string name="profile_import_ppk_required">Требуется PPK (идентификатор %1$s). Введите ключ при первом подключении. Его можно сохранить на этом устройстве.</string>
+    <string name="profile_import_ppk_optional">PPK необязателен (идентификатор %1$s). VPN может подключаться без PPK.</string>
+    <string name="profile_import_invalid_ppk">Неверные настройки PPK. Объект ppk может содержать только открытый идентификатор (id) и необязательное логическое значение (required). Не включайте ключ в профиль.</string>
+    <string name="profile_import_ppk_conflict">Настройки PPK противоречат настройкам существующего профиля. Чтобы изменить идентификатор или смягчить требования, отредактируйте профиль на этом устройстве.</string>
     <string name="profile_cert_import">Import certificate from VPN profile</string>
     <string name="profile_cert_alias">Certificate for \"%1$s\"</string>
     <string name="profile_profile_id">Profile ID</string>
     <string name="profile_managed">Managed profile</string>
     <!-- Warnings/Notifications in the details view -->
     <string name="alert_text_no_input_gateway">A value is required to initiate the connection</string>
+    <string name="alert_text_invalid_ppk_id">Введите от 1 до 128 печатных символов ASCII без пробелов в начале и в конце.</string>
     <string name="alert_text_no_input_username">Пожалуйста введите имя пользователя</string>
     <string name="alert_text_nocertfound_title">Не выбран сертификат CA</string>
     <string name="alert_text_nocertfound">Пожалуйста выберите один <i>Выбрать автоматически</i></string>
@@ -202,6 +215,11 @@
 
     <!-- Dialogs -->
     <string name="login_title">Введите пароль для соединения</string>
+    <string name="ppk_prompt">Введите предварительно согласованный постквантовый ключ для идентификатора %1$s.</string>
+    <string name="ppk_prompt_optional">Введите предварительно согласованный постквантовый ключ для идентификатора %1$s. Этот профиль разрешает шлюзу отказаться от использования ключа.</string>
+    <string name="ppk_remember">Запомнить на этом устройстве для автоматического переподключения</string>
+    <string name="ppk_key_hint">PPK (64–128 шестнадцатеричных цифр)</string>
+    <string name="ppk_invalid">Введите от 32 до 64 байт парами шестнадцатеричных цифр без пробелов и префикса.</string>
     <string name="login_username">Логин</string>
     <string name="login_password">Пароль</string>
     <string name="login_confirm">Соединить</string>
@@ -213,6 +231,11 @@
     <string name="error_assessment_failed">Security assessment failed</string>
     <string name="error_generic">Неизвестная ошибка</string>
     <string name="error_password_missing">Password unavailable</string>
+    <string name="error_ppk_missing">Подключитесь вручную, чтобы ввести предварительно согласованный постквантовый ключ</string>
+    <string name="error_ppk_storage">Не удалось сохранить PPK на этом устройстве</string>
+    <string name="error_ppk_unused">Соединение установлено без PPK. Ключ не сохранён.</string>
+    <string name="error_ppk_delete">Старый PPK больше не используется. Не удалось удалить зашифрованный файл с этим ключом.</string>
+    <string name="error_ppk_unsupported">Шлюз VPN не поддерживает обязательный PPK</string>
     <string name="error_certificate_unavailable">Client certificate unavailable</string>
     <string name="vpn_connected">Соединение с VPN установлено</string>
     <string name="vpn_profile_connected">Подключение к этому профилю VPN уже существует!</string>
