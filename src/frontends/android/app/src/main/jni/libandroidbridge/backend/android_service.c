@@ -133,16 +133,12 @@ static job_requeue_t handle_plain(private_android_service_t *this)
 {
 	ip_packet_t *packet;
 	chunk_t raw;
-	fd_set set;
+	struct pollfd pfd = {
+		.events = POLLIN,
+	};
 	ssize_t len;
 	int tunfd;
 	bool old, dns_proxy;
-	timeval_t tv = {
-		/* check every second if tunfd is still valid */
-		.tv_sec = 1,
-	};
-
-	FD_ZERO(&set);
 
 	this->lock->read_lock(this->lock);
 	if (this->tunfd < 0)
@@ -151,27 +147,28 @@ static job_requeue_t handle_plain(private_android_service_t *this)
 		return JOB_REQUEUE_NONE;
 	}
 	tunfd = this->tunfd;
-	FD_SET(tunfd, &set);
+	pfd.fd = tunfd;
 	/* cache this while we have the lock */
 	dns_proxy = this->use_dns_proxy;
 	this->lock->unlock(this->lock);
 
 	old = thread_cancelability(TRUE);
-	len = select(tunfd + 1, &set, NULL, NULL, &tv);
+	/* check every second if tunfd is still valid */
+	len = poll(&pfd, 1, 1000);
 	thread_cancelability(old);
 
 	if (len < 0)
 	{
-		if (errno == EBADF)
-		{	/* the TUN device got closed just before calling select(), retry */
-			return JOB_REQUEUE_FAIR;
-		}
-		DBG1(DBG_DMN, "select on TUN device failed: %s", strerror(errno));
+		DBG1(DBG_DMN, "poll on TUN device failed: %s", strerror(errno));
 		return JOB_REQUEUE_NONE;
 	}
 	else if (len == 0)
 	{	/* timeout, check again right away */
 		return JOB_REQUEUE_DIRECT;
+	}
+	else if (pfd.revents & POLLNVAL)
+	{	/* the TUN device got closed just before calling poll(), retry */
+		return JOB_REQUEUE_FAIR;
 	}
 
 	raw = chunk_alloc(this->mtu);
