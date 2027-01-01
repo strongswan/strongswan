@@ -1953,12 +1953,16 @@ static private_identification_t *create_ip_address_from_string(char *string,
 
 	if (has_subnet)
 	{	/* is IP subnet */
-		bits = atoi(pos + 1);
-		if (bits > 8 * address_size)
+		uint32_t netbits;
+		char *end;
+
+		if (!uint32_from_string((char*)pos + 1, &end, 10, &netbits) ||
+			*end || netbits > 8 * address_size)
 		{
 			free(str);
 			return NULL;
 		}
+		bits = netbits;
 		bytes = bits / 8;
 		bits -= 8 * bytes;
 		netmask = encoding + address_size;

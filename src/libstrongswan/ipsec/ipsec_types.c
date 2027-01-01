@@ -90,7 +90,7 @@ bool ipsec_sa_cfg_equals(ipsec_sa_cfg_t *a, ipsec_sa_cfg_t *b)
  */
 bool mark_from_string(const char *value, mark_op_t ops, mark_t *mark)
 {
-	char *endptr;
+	char *endptr, *mask;
 
 	if (!value)
 	{
@@ -139,7 +139,16 @@ bool mark_from_string(const char *value, mark_op_t ops, mark_t *mark)
 	}
 	else
 	{
-		mark->value = strtoul(value, &endptr, 0);
+		if (!*value || *value == '/')
+		{
+			mark->value = 0;
+			endptr = (char*)value;
+		}
+		else if (!uint32_from_string(value, &endptr, 0, &mark->value))
+		{
+			DBG1(DBG_APP, "invalid mark value: %s", value);
+			return FALSE;
+		}
 	}
 	if (*endptr)
 	{
@@ -148,10 +157,14 @@ bool mark_from_string(const char *value, mark_op_t ops, mark_t *mark)
 			DBG1(DBG_APP, "invalid mark value: %s", value);
 			return FALSE;
 		}
-		mark->mask = strtoul(endptr+1, &endptr, 0);
-		if (*endptr)
+		mask = endptr + 1;
+		if (!*mask)
 		{
-			DBG1(DBG_LIB, "invalid mark mask: %s", endptr);
+			mark->mask = 0;
+		}
+		else if (!uint32_from_string(mask, &endptr, 0, &mark->mask) || *endptr)
+		{
+			DBG1(DBG_LIB, "invalid mark mask: %s", mask);
 			return FALSE;
 		}
 	}
@@ -238,9 +251,18 @@ bool if_id_from_string(const char *value, uint32_t *if_id)
 			return FALSE;
 		}
 	}
+	else if (*value)
+	{
+		if (!uint32_from_string(value, &endptr, 0, if_id))
+		{
+			DBG1(DBG_APP, "invalid interface ID: %s", value);
+			return FALSE;
+		}
+	}
 	else
 	{
-		*if_id = strtoul(value, &endptr, 0);
+		*if_id = 0;
+		endptr = (char*)value;
 	}
 	if (*endptr)
 	{

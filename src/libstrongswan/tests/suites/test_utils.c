@@ -1476,6 +1476,12 @@ static struct {
 	{"/",			TRUE,	MARK_OP_NONE, { 0, 0 }},
 	{"42",			TRUE,	MARK_OP_NONE, { 42, 0xffffffff }},
 	{"0x42",		TRUE,	MARK_OP_NONE, { 0x42, 0xffffffff }},
+	{"4294967295",	TRUE,	MARK_OP_NONE, { 0xffffffff, 0xffffffff }},
+	{"4294967296",	FALSE,	MARK_OP_NONE, { 0 }},
+	{"18446744073709551616", FALSE, MARK_OP_NONE, { 0 }},
+	{"-1",			FALSE,	MARK_OP_NONE, { 0 }},
+	{"0x100000000",	FALSE,	MARK_OP_NONE, { 0 }},
+	{"42/4294967296", FALSE, MARK_OP_NONE, { 0 }},
 	{"x",			FALSE,	MARK_OP_NONE, { 0 }},
 	{"42/",			TRUE,	MARK_OP_NONE, { 0, 0 }},
 	{"42/0",		TRUE,	MARK_OP_NONE, { 0, 0 }},
@@ -1535,8 +1541,11 @@ static struct {
 START_TEST(test_mark_from_string)
 {
 	mark_t mark;
+	bool ok;
 
-	if (mark_from_string(mark_data[_i].s, mark_data[_i].ops, &mark))
+	ok = mark_from_string(mark_data[_i].s, mark_data[_i].ops, &mark);
+	ck_assert_int_eq(mark_data[_i].ok, ok);
+	if (ok)
 	{
 		ck_assert_int_eq(mark.value, mark_data[_i].m.value);
 		ck_assert_int_eq(mark.mask, mark_data[_i].m.mask);
@@ -1597,6 +1606,11 @@ static struct {
 	{"/",			FALSE,	0 },
 	{"42",			TRUE,	42 },
 	{"0x42",		TRUE,	0x42 },
+	{"4294967295",	TRUE,	0xffffffff },
+	{"4294967296",	FALSE,	0 },
+	{"18446744073709551616", FALSE, 0 },
+	{"-1",			FALSE,	0 },
+	{"0x100000000",	FALSE,	0 },
 	{"x",			FALSE,	0 },
 	{"42/",			FALSE,	0 },
 	{"42/0",		FALSE,	0 },
@@ -1614,8 +1628,11 @@ static struct {
 START_TEST(test_if_id_from_string)
 {
 	uint32_t if_id;
+	bool ok;
 
-	if (if_id_from_string(if_id_data[_i].s, &if_id))
+	ok = if_id_from_string(if_id_data[_i].s, &if_id);
+	ck_assert_int_eq(if_id_data[_i].ok, ok);
+	if (ok)
 	{
 		ck_assert_int_eq(if_id, if_id_data[_i].i);
 	}
