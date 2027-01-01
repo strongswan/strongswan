@@ -605,6 +605,30 @@ START_TEST(test_clone)
 }
 END_TEST
 
+START_TEST(test_create_default_rfc5114_groups)
+{
+	proposal_t *proposal;
+	key_exchange_method_t groups[] = {
+		MODP_1024_160, MODP_2048_224, MODP_2048_256,
+	};
+	protocol_id_t protocols[] = { PROTO_IKE, PROTO_ESP, PROTO_AH };
+	int i, j;
+
+	for (i = 0; i < countof(protocols); i++)
+	{
+		proposal = proposal_create_default(protocols[i]);
+		ck_assert(proposal);
+		for (j = 0; j < countof(groups); j++)
+		{
+			ck_assert_msg(!proposal->has_transform(proposal,
+								KEY_EXCHANGE_METHOD, groups[j]),
+						  "default proposal contains DH group %d", groups[j]);
+		}
+		proposal->destroy(proposal);
+	}
+}
+END_TEST
+
 Suite *proposal_suite_create()
 {
 	Suite *s;
@@ -665,6 +689,10 @@ Suite *proposal_suite_create()
 
 	tc = tcase_create("clone");
 	tcase_add_loop_test(tc, test_clone, 0, countof(clone_data));
+	suite_add_tcase(s, tc);
+
+	tc = tcase_create("create_default");
+	tcase_add_test(tc, test_create_default_rfc5114_groups);
 	suite_add_tcase(s, tc);
 
 	return s;
