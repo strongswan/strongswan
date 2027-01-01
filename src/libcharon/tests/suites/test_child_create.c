@@ -517,13 +517,51 @@ static void get_packet_spis(ike_sa_t *a, ike_sa_t *b, int idx, uint32_t *spis)
 }
 
 /**
+ * Process the INFORMATIONAL exchange that deletes the old CHILD_SA.
+ */
+static void process_packet_delete(ike_sa_t *sa_i, ike_sa_t *sa_r)
+{
+	assert_single_payload(IN, PLV2_DELETE);
+	exchange_test_helper->process_message(exchange_test_helper, sa_r, NULL);
+	assert_single_payload(IN, PLV2_DELETE);
+	exchange_test_helper->process_message(exchange_test_helper, sa_i, NULL);
+}
+
+/**
+ * The second CHILD_SA is either missing or replaced.  The other subnets
+ * must retain both SPIs and their original policies.
+ */
+static void assert_packet_sas(ike_sa_t *a, ike_sa_t *b, uint32_t spis[][2],
+							  bool missing)
+{
+	uint32_t current[2];
+	int i, count = countof(packet_ts_data);
+
+	assert_child_sa_not_exists(a, spis[1][0]);
+	assert_child_sa_not_exists(b, spis[1][1]);
+	/* include the initial CHILD_SA established during IKE_AUTH */
+	assert_child_sa_count(a, count + 1 - missing);
+	assert_child_sa_count(b, count + 1 - missing);
+	for (i = 0; i < count; i++)
+	{
+		if (missing && i == 1)
+		{
+			continue;
+		}
+		get_packet_spis(a, b, i, current);
+		ck_assert((spis[i][0] != current[0]) == (i == 1));
+		ck_assert((spis[i][1] != current[1]) == (i == 1));
+	}
+}
+
+/**
  * Rekey only the second narrowed CHILD_SA, initiated by either peer.
  */
 START_TEST(test_packet_ts_multiple_rekey)
 {
 	ike_sa_t *a, *b, *sa_i, *sa_r;
 	child_cfg_t *all;
-	uint32_t reqid, spis[countof(packet_ts_data)][2], current[2];
+	uint32_t reqid, spis[countof(packet_ts_data)][2];
 	int i, count = countof(packet_ts_data);
 
 	exchange_test_helper->establish_sa(exchange_test_helper, &a, &b, NULL);
@@ -541,28 +579,55 @@ START_TEST(test_packet_ts_multiple_rekey)
 	exchange_test_helper->process_message(exchange_test_helper, sa_r, NULL);
 	exchange_test_helper->process_message(exchange_test_helper, sa_i, NULL);
 
-	/* INFORMATIONAL exchange to delete the replaced CHILD_SA */
-	assert_single_payload(IN, PLV2_DELETE);
-	exchange_test_helper->process_message(exchange_test_helper, sa_r, NULL);
-	assert_single_payload(IN, PLV2_DELETE);
-	exchange_test_helper->process_message(exchange_test_helper, sa_i, NULL);
+	process_packet_delete(sa_i, sa_r);
 
 	/* simulate the scheduled removal of the old inbound SAs */
 	assert_child_sa_state(a, spis[1][0], CHILD_DELETED, CHILD_OUTBOUND_NONE);
 	assert_child_sa_state(b, spis[1][1], CHILD_DELETED, CHILD_OUTBOUND_NONE);
 	call_ikesa(a, delete_child_sa, PROTO_ESP, spis[1][0], FALSE);
 	call_ikesa(b, delete_child_sa, PROTO_ESP, spis[1][1], FALSE);
-	assert_child_sa_not_exists(a, spis[1][0]);
-	assert_child_sa_not_exists(b, spis[1][1]);
+	assert_packet_sas(a, b, spis, FALSE);
 	acquire_packet_sa(a, b, all, reqid, count + 1, 1, FALSE);
-	assert_child_sa_count(a, count + 1);
-	assert_child_sa_count(b, count + 1);
+	assert_sa_idle(a);
+	assert_sa_idle(b);
+
+	charon->kernel->release_reqid(charon->kernel, reqid);
+	all->destroy(all);
+	call_ikesa(a, destroy);
+	call_ikesa(b, destroy);
+}
+END_TEST
+
+/**
+ * Delete the second narrowed CHILD_SA from either end, then trigger a new
+ * acquire for that subnet using the original trap policy's reqid.
+ */
+START_TEST(test_packet_ts_multiple_delete_recreate)
+{
+	ike_sa_t *a, *b, *sa_i, *sa_r;
+	child_cfg_t *all;
+	uint32_t reqid, spis[countof(packet_ts_data)][2];
+	int i, count = countof(packet_ts_data);
+
+	exchange_test_helper->establish_sa(exchange_test_helper, &a, &b, NULL);
+	all = create_packet_ts_cfgs(b);
+	reqid = establish_packet_sas(a, b, all, 0);
 	for (i = 0; i < count; i++)
 	{
-		get_packet_spis(a, b, i, current);
-		ck_assert((spis[i][0] != current[0]) == (i == 1));
-		ck_assert((spis[i][1] != current[1]) == (i == 1));
+		get_packet_spis(a, b, i, spis[i]);
 	}
+
+	sa_i = _i ? b : a;
+	sa_r = _i ? a : b;
+	call_ikesa(sa_i, delete_child_sa, PROTO_ESP, spis[1][_i], FALSE);
+	process_packet_delete(sa_i, sa_r);
+	assert_packet_sas(a, b, spis, TRUE);
+
+	/* only the missing subnet requires a new exchange */
+	acquire_packet_sa(a, b, all, reqid, count + 1, 0, FALSE);
+	acquire_packet_sa(a, b, all, reqid, count + 2, 1, TRUE);
+	acquire_packet_sa(a, b, all, reqid, count + 3, 1, FALSE);
+	assert_packet_sas(a, b, spis, FALSE);
 	assert_sa_idle(a);
 	assert_sa_idle(b);
 
@@ -732,6 +797,7 @@ Suite *child_create_suite_create()
 	tcase_add_loop_test(tc, test_packet_ts_multiple, 0,
 						countof(packet_ts_data));
 	tcase_add_loop_test(tc, test_packet_ts_multiple_rekey, 0, 2);
+	tcase_add_loop_test(tc, test_packet_ts_multiple_delete_recreate, 0, 2);
 	suite_add_tcase(s, tc);
 
 	tc = tcase_create("collisions ike rekey");
