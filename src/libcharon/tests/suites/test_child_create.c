@@ -328,15 +328,16 @@ END_TEST
 
 /**
  * Count the CHILD_SAs created from the initiator's config whose negotiated TS
- * cover the given packet.  None of them may use the reqid of the trap policy,
- * otherwise, the kernel would use that SA for packets to the other subnets.
+ * cover the given packet.  Each narrowed CHILD_SA must have its own reqid,
+ * distinct from that of the trap policy and the other subnets.
  */
 static int count_covering_sas(ike_sa_t *ike_sa, child_init_args_t *args)
 {
 	enumerator_t *enumerator, *policies;
 	traffic_selector_t *local, *remote;
 	child_sa_t *child_sa;
-	int count = 0;
+	uint32_t reqids[countof(packet_ts_data)], reqid;
+	int i, num = 0, count = 0;
 
 	enumerator = ike_sa->create_child_sa_enumerator(ike_sa);
 	while (enumerator->enumerate(enumerator, &child_sa))
@@ -345,7 +346,15 @@ static int count_covering_sas(ike_sa_t *ike_sa, child_init_args_t *args)
 		{
 			continue;
 		}
-		ck_assert(child_sa->get_reqid(child_sa) != args->reqid);
+		reqid = child_sa->get_reqid(child_sa);
+		ck_assert(reqid && reqid != args->reqid);
+		ck_assert(num < countof(reqids));
+		for (i = 0; i < num; i++)
+		{
+			ck_assert(reqids[i] != reqid);
+		}
+		reqids[num++] = reqid;
+
 		policies = child_sa->create_policy_enumerator(child_sa);
 		while (policies->enumerate(policies, &local, &remote))
 		{
@@ -353,6 +362,7 @@ static int count_covering_sas(ike_sa_t *ike_sa, child_init_args_t *args)
 				args->dst->is_contained_in(args->dst, remote))
 			{
 				count++;
+				break;
 			}
 		}
 		policies->destroy(policies);
