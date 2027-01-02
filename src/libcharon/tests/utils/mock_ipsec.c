@@ -96,6 +96,12 @@ static bool entry_equals(const void *key, const void *other_key)
 	return a->spi == b->spi && a->ike_sa == b->ike_sa;
 }
 
+METHOD(kernel_ipsec_t, get_features, kernel_feature_t,
+	private_kernel_ipsec_t *this)
+{
+	return KERNEL_ACQUIRE_SEQ;
+}
+
 METHOD(kernel_ipsec_t, get_spi, status_t,
 	private_kernel_ipsec_t *this, host_t *src, host_t *dst, uint8_t protocol,
 	uint32_t *spi)
@@ -253,6 +259,7 @@ kernel_ipsec_t *mock_ipsec_create()
 
 	INIT(this,
 		.public = {
+			.get_features = _get_features,
 			.get_spi = _get_spi,
 			.get_cpi = _get_cpi,
 			.add_sa = _add_sa,

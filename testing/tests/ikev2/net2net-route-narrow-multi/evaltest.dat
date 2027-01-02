@@ -1,0 +1,22 @@
+sun::swanctl --list-pols --raw 2> /dev/null::net-net.*mode=TUNNEL local-ts=\[10.2.0.0/16] remote-ts=\[10.1.0.0/28 10.1.0.16/28]::YES
+sun::cat /var/log/daemon.log::creating acquire job for policy 10.2.0.10/32\[icmp/8] === 10.1.0.20/32\[icmp/8]::YES
+moon::cat /var/log/daemon.log::looking for a child config for 10.1.0.20/32\[icmp/8] 10.1.0.0/28 10.1.0.16/28 === 10.2.0.10/32\[icmp/8] 10.2.0.0/16::YES
+# Only the acquire for venus has fired at this point.
+moon::swanctl --list-sas --ike gw-gw --raw 2> /dev/null | grep -o '{name=' | wc -l::^1$::YES
+moon::swanctl --list-sas --ike gw-gw --raw 2> /dev/null::{name=net-2 [^}]*state=INSTALLED mode=TUNNEL[^}]*protocol=ESP[^}]*encr-alg=AES_GCM_16 encr-keysize=128[^}]*local-ts=\[10[.]1[.]0[.]16/28] remote-ts=\[10[.]2[.]0[.]0/16]::YES
+# Trigger the second acquire only after checking the first CHILD_SA.
+bob::ping -c 5 -W 1 -i 0.2 PH_IP_ALICE::64 bytes from PH_IP_ALICE::YES
+sun::cat /var/log/daemon.log::creating acquire job for policy 10.2.0.10/32\[icmp/8] === 10.1.0.10/32\[icmp/8]::YES
+# Require two CHILD_SAs on one IKE_SA on each peer. Match each TS pair within a single CHILD_SA.
+sun::swanctl --list-sas --ike gw-gw --raw 2> /dev/null | grep -o '{name=' | wc -l::^2$::YES
+sun::swanctl --list-sas --ike gw-gw --raw 2> /dev/null::gw-gw.*version=2 state=ESTABLISHED local-host=192.168.0.2 local-port=500 local-id=sun.strongswan.org remote-host=192.168.0.1 remote-port=500 remote-id=moon.strongswan.org initiator=yes.*encr-alg=AES_CBC encr-keysize=128 integ-alg=HMAC_SHA2_256_128 prf-alg=PRF_HMAC_SHA2_256 dh-group=CURVE_25519.*child-sas {[^}]*} [^}]*}}::YES
+sun::swanctl --list-sas --ike gw-gw --raw 2> /dev/null::{name=net-net [^}]*state=INSTALLED mode=TUNNEL[^}]*protocol=ESP[^}]*encr-alg=AES_GCM_16 encr-keysize=128[^}]*local-ts=\[10[.]2[.]0[.]0/16] remote-ts=\[10[.]1[.]0[.]16/28]::YES
+sun::swanctl --list-sas --ike gw-gw --raw 2> /dev/null::{name=net-net [^}]*state=INSTALLED mode=TUNNEL[^}]*protocol=ESP[^}]*encr-alg=AES_GCM_16 encr-keysize=128[^}]*local-ts=\[10[.]2[.]0[.]0/16] remote-ts=\[10[.]1[.]0[.]0/28]::YES
+moon::swanctl --list-sas --ike gw-gw --raw 2> /dev/null | grep -o '{name=' | wc -l::^2$::YES
+moon::swanctl --list-sas --ike gw-gw --raw 2> /dev/null::gw-gw.*version=2 state=ESTABLISHED local-host=192.168.0.1 local-port=500 local-id=moon.strongswan.org remote-host=192.168.0.2 remote-port=500 remote-id=sun.strongswan.org.*encr-alg=AES_CBC encr-keysize=128 integ-alg=HMAC_SHA2_256_128 prf-alg=PRF_HMAC_SHA2_256 dh-group=CURVE_25519.*child-sas {[^}]*} [^}]*}}::YES
+moon::swanctl --list-sas --ike gw-gw --raw 2> /dev/null::{name=net-2 [^}]*state=INSTALLED mode=TUNNEL[^}]*protocol=ESP[^}]*encr-alg=AES_GCM_16 encr-keysize=128[^}]*local-ts=\[10[.]1[.]0[.]16/28] remote-ts=\[10[.]2[.]0[.]0/16]::YES
+moon::swanctl --list-sas --ike gw-gw --raw 2> /dev/null::{name=net-1 [^}]*state=INSTALLED mode=TUNNEL[^}]*protocol=ESP[^}]*encr-alg=AES_GCM_16 encr-keysize=128[^}]*local-ts=\[10[.]1[.]0[.]0/28] remote-ts=\[10[.]2[.]0[.]0/16]::YES
+bob::ping -c 1 PH_IP_VENUS::64 bytes from PH_IP_VENUS: icmp_.eq=1::YES
+bob::ping -c 1 PH_IP_ALICE::64 bytes from PH_IP_ALICE: icmp_.eq=1::YES
+moon::tcpdump::IP moon.strongswan.org > sun.strongswan.org: ESP::YES
+moon::tcpdump::IP sun.strongswan.org > moon.strongswan.org: ESP::YES

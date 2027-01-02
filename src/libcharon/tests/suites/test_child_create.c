@@ -212,6 +212,443 @@ START_TEST(test_duplicate)
 END_TEST
 
 /**
+ * Subnets and addresses of packets used to test config selection
+ */
+static struct {
+	char *subnet;
+	char *packet;
+} packet_ts_data[] = {
+	{ "10.1.0.0/24", "10.1.0.5/32" },
+	{ "10.2.0.0/24", "10.2.0.5/32" },
+	{ "10.3.0.0/24", "10.3.0.5/32" },
+};
+
+/**
+ * Add a separate config for each of the subnets to the given responder and
+ * return a config for the initiator that covers all of them.
+ */
+static child_cfg_t *create_packet_ts_cfgs(ike_sa_t *responder)
+{
+	child_cfg_create_t child = {
+		.mode = MODE_TUNNEL,
+	};
+	child_cfg_t *all, *cfg;
+	peer_cfg_t *peer_cfg;
+	int i;
+
+	all = child_cfg_create("all", &child);
+	all->add_proposal(all, proposal_create_default(PROTO_ESP));
+	all->add_traffic_selector(all, TRUE,
+							  traffic_selector_create_dynamic(0, 0, 65535));
+	peer_cfg = responder->get_peer_cfg(responder);
+	for (i = 0; i < countof(packet_ts_data); i++)
+	{
+		all->add_traffic_selector(all, FALSE,
+				traffic_selector_create_from_cidr(packet_ts_data[i].subnet,
+												  0, 0, 65535));
+
+		cfg = child_cfg_create(packet_ts_data[i].subnet, &child);
+		cfg->add_proposal(cfg, proposal_create_default(PROTO_ESP));
+		cfg->add_traffic_selector(cfg, TRUE,
+				traffic_selector_create_from_cidr(packet_ts_data[i].subnet,
+												  0, 0, 65535));
+		cfg->add_traffic_selector(cfg, FALSE,
+				traffic_selector_create_dynamic(0, 0, 65535));
+		peer_cfg->add_child_cfg(peer_cfg, cfg);
+	}
+	return all;
+}
+
+/**
+ * The responder has a separate config for each of the subnets the initiator
+ * proposes.  The one that covers the packet that triggered the negotiation has
+ * to be selected, so the packet matches the negotiated TS.
+ *
+ * In the second half of the iterations, the source address of the packet is
+ * not acceptable for the responder (like the address of a peer that gets a
+ * virtual IP assigned), the destination has to be covered anyway.
+ */
+START_TEST(test_packet_ts)
+{
+	child_init_args_t args = {};
+	enumerator_t *enumerator;
+	traffic_selector_t *local, *remote;
+	child_cfg_t *all;
+	child_sa_t *child_sa;
+	ike_sa_t *a, *b;
+	bool covered = FALSE, other_src = _i >= countof(packet_ts_data);
+	int i;
+
+	exchange_test_helper->establish_sa(exchange_test_helper,
+									   &a, &b, NULL);
+
+	all = create_packet_ts_cfgs(b);
+
+	args.src = traffic_selector_create_from_cidr(
+								other_src ? "10.9.0.1/32" : "127.0.0.1/32",
+								IPPROTO_ICMP, 0, 65535);
+	i = _i % countof(packet_ts_data);
+	args.dst = traffic_selector_create_from_cidr(packet_ts_data[i].packet,
+												 IPPROTO_ICMP, 0, 65535);
+	call_ikesa(a, initiate, all, &args);
+
+	/* CREATE_CHILD_SA { SA, Ni, TSi, TSr } --> */
+	exchange_test_helper->process_message(exchange_test_helper, b, NULL);
+	assert_child_sa_count(b, 2);
+	/* <-- CREATE_CHILD_SA { SA, Nr, TSi, TSr } */
+	exchange_test_helper->process_message(exchange_test_helper, a, NULL);
+	assert_child_sa_count(a, 2);
+
+	enumerator = a->create_child_sa_enumerator(a);
+	while (enumerator->enumerate(enumerator, &child_sa))
+	{
+		if (streq(child_sa->get_name(child_sa), "all"))
+		{
+			break;
+		}
+	}
+	enumerator->destroy(enumerator);
+	ck_assert_str_eq("all", child_sa->get_name(child_sa));
+
+	enumerator = child_sa->create_policy_enumerator(child_sa);
+	while (enumerator->enumerate(enumerator, &local, &remote))
+	{
+		covered |= (other_src || args.src->is_contained_in(args.src, local)) &&
+				   args.dst->is_contained_in(args.dst, remote);
+	}
+	enumerator->destroy(enumerator);
+	ck_assert(covered);
+
+	args.src->destroy(args.src);
+	args.dst->destroy(args.dst);
+	call_ikesa(a, destroy);
+	call_ikesa(b, destroy);
+}
+END_TEST
+
+/**
+ * Count the CHILD_SAs created from the initiator's config whose negotiated TS
+ * cover the given packet.  Each narrowed CHILD_SA must have its own reqid,
+ * distinct from that of the trap policy and the other subnets.
+ */
+static int count_covering_sas(ike_sa_t *ike_sa, child_init_args_t *args)
+{
+	enumerator_t *enumerator, *policies;
+	traffic_selector_t *local, *remote;
+	child_sa_t *child_sa;
+	uint32_t reqids[countof(packet_ts_data)], reqid;
+	int i, num = 0, count = 0;
+
+	enumerator = ike_sa->create_child_sa_enumerator(ike_sa);
+	while (enumerator->enumerate(enumerator, &child_sa))
+	{
+		if (!streq(child_sa->get_name(child_sa), "all"))
+		{
+			continue;
+		}
+		reqid = child_sa->get_reqid(child_sa);
+		ck_assert(reqid && reqid != args->reqid);
+		ck_assert(num < countof(reqids));
+		for (i = 0; i < num; i++)
+		{
+			ck_assert(reqids[i] != reqid);
+		}
+		reqids[num++] = reqid;
+
+		policies = child_sa->create_policy_enumerator(child_sa);
+		while (policies->enumerate(policies, &local, &remote))
+		{
+			if (args->src->is_contained_in(args->src, local) &&
+				args->dst->is_contained_in(args->dst, remote))
+			{
+				count++;
+				break;
+			}
+		}
+		policies->destroy(policies);
+	}
+	enumerator->destroy(enumerator);
+	return count;
+}
+
+/**
+ * Simulate an acquire for a packet covered by the trap policy.
+ */
+static void acquire_packet_sa(ike_sa_t *a, ike_sa_t *b, child_cfg_t *all,
+							  uint32_t reqid, uint32_t seq, int idx,
+							  bool create)
+{
+	child_init_args_t args = {
+		.reqid = reqid,
+		.seq = seq,
+	};
+	message_t *msg;
+
+	args.src = traffic_selector_create_from_cidr("127.0.0.1/32", IPPROTO_ICMP,
+												 0, 65535);
+	args.dst = traffic_selector_create_from_cidr(packet_ts_data[idx].packet,
+												 IPPROTO_ICMP, 0, 65535);
+	call_ikesa(a, initiate, all->get_ref(all), &args);
+	if (create)
+	{
+		/* CREATE_CHILD_SA { SA, Ni, TSi, TSr } --> */
+		msg = exchange_test_helper->sender->dequeue(
+												exchange_test_helper->sender);
+		ck_assert_msg(msg, "no CHILD_SA initiated for %s",
+					  packet_ts_data[idx].packet);
+		exchange_test_helper->process_message(exchange_test_helper, b, msg);
+		/* <-- CREATE_CHILD_SA { SA, Nr, TSi, TSr } */
+		exchange_test_helper->process_message(exchange_test_helper, a, NULL);
+	}
+	ck_assert(!exchange_test_helper->sender->dequeue(
+												exchange_test_helper->sender));
+	ck_assert_int_eq(1, count_covering_sas(a, &args));
+	args.dst->destroy(args.dst);
+	args.src->destroy(args.src);
+}
+
+/**
+ * Establish one CHILD_SA per subnet and return the reqid of the trap policy.
+ */
+static uint32_t establish_packet_sas(ike_sa_t *a, ike_sa_t *b, child_cfg_t *all,
+									 int first)
+{
+	linked_list_t *local, *remote, *hosts;
+	mark_t mark = {};
+	uint32_t reqid = 0;
+	int i, count = countof(packet_ts_data);
+
+	hosts = linked_list_create_with_items(a->get_my_host(a), NULL);
+	local = all->get_traffic_selectors(all, TRUE, hosts);
+	remote = all->get_traffic_selectors(all, FALSE, NULL);
+	ck_assert_int_eq(SUCCESS,
+			charon->kernel->alloc_reqid(charon->kernel, local, remote, mark,
+										mark, 0, 0, NULL, &reqid));
+	local->destroy_offset(local, offsetof(traffic_selector_t, destroy));
+	remote->destroy_offset(remote, offsetof(traffic_selector_t, destroy));
+	hosts->destroy(hosts);
+
+	for (i = 0; i < count; i++)
+	{
+		acquire_packet_sa(a, b, all, reqid, i + 1, (first + i) % count, TRUE);
+		assert_child_sa_count(a, i + 2);
+		assert_child_sa_count(b, i + 2);
+	}
+	return reqid;
+}
+
+/**
+ * Packets to different subnets match the same trap policy on the initiator, but
+ * the responder has a separate config for each subnet.  So each of them has to
+ * result in a separate CHILD_SA on the same IKE_SA, no matter which subnet is
+ * accessed first.  If a CHILD_SA already covers a packet, no other is created.
+ */
+START_TEST(test_packet_ts_multiple)
+{
+	ike_sa_t *a, *b;
+	child_cfg_t *all;
+	uint32_t reqid;
+	int count = countof(packet_ts_data);
+
+	exchange_test_helper->establish_sa(exchange_test_helper, &a, &b, NULL);
+	all = create_packet_ts_cfgs(b);
+	reqid = establish_packet_sas(a, b, all, _i);
+
+	/* another packet for the first subnet must not trigger a new exchange */
+	acquire_packet_sa(a, b, all, reqid, count + 1, _i, FALSE);
+	assert_child_sa_count(a, count + 1);
+	assert_child_sa_count(b, count + 1);
+	assert_sa_idle(a);
+	assert_sa_idle(b);
+
+	charon->kernel->release_reqid(charon->kernel, reqid);
+	all->destroy(all);
+	call_ikesa(a, destroy);
+	call_ikesa(b, destroy);
+}
+END_TEST
+
+/**
+ * Check the exact policy installed for a subnet on either peer.
+ */
+static void assert_packet_policy(child_sa_t *child, traffic_selector_t *src,
+								 traffic_selector_t *dst)
+{
+	traffic_selector_t *local, *remote;
+	enumerator_t *policies;
+
+	ck_assert_int_eq(CHILD_INSTALLED, child->get_state(child));
+	ck_assert_int_eq(CHILD_OUTBOUND_INSTALLED,
+					 child->get_outbound_state(child));
+	policies = child->create_policy_enumerator(child);
+	ck_assert(policies->enumerate(policies, &local, &remote));
+	ck_assert(src->equals(src, local));
+	ck_assert(dst->equals(dst, remote));
+	ck_assert(!policies->enumerate(policies, &local, &remote));
+	policies->destroy(policies);
+}
+
+/**
+ * Find the pair by the responder's config name and return both inbound SPIs.
+ */
+static void get_packet_spis(ike_sa_t *a, ike_sa_t *b, int idx, uint32_t *spis)
+{
+	traffic_selector_t *src, *dst;
+	enumerator_t *enumerator;
+	child_sa_t *local, *remote;
+	char *subnet = packet_ts_data[idx].subnet;
+	bool found = FALSE;
+
+	enumerator = b->create_child_sa_enumerator(b);
+	while (enumerator->enumerate(enumerator, &remote))
+	{
+		if (!streq(remote->get_name(remote), subnet))
+		{
+			continue;
+		}
+		ck_assert(!found);
+		found = TRUE;
+		spis[0] = remote->get_spi(remote, FALSE);
+		spis[1] = remote->get_spi(remote, TRUE);
+		local = a->get_child_sa(a, PROTO_ESP, spis[0], TRUE);
+		ck_assert(local);
+		ck_assert_str_eq("all", local->get_name(local));
+		ck_assert_int_eq(spis[1], local->get_spi(local, FALSE));
+
+		src = traffic_selector_create_from_cidr("127.0.0.1/32", 0, 0, 65535);
+		dst = traffic_selector_create_from_cidr(subnet, 0, 0, 65535);
+		assert_packet_policy(local, src, dst);
+		assert_packet_policy(remote, dst, src);
+		src->destroy(src);
+		dst->destroy(dst);
+	}
+	enumerator->destroy(enumerator);
+	ck_assert_msg(found, "no CHILD_SA for %s", subnet);
+}
+
+/**
+ * Process the INFORMATIONAL exchange that deletes the old CHILD_SA.
+ */
+static void process_packet_delete(ike_sa_t *sa_i, ike_sa_t *sa_r)
+{
+	assert_single_payload(IN, PLV2_DELETE);
+	exchange_test_helper->process_message(exchange_test_helper, sa_r, NULL);
+	assert_single_payload(IN, PLV2_DELETE);
+	exchange_test_helper->process_message(exchange_test_helper, sa_i, NULL);
+}
+
+/**
+ * The second CHILD_SA is either missing or replaced.  The other subnets
+ * must retain both SPIs and their original policies.
+ */
+static void assert_packet_sas(ike_sa_t *a, ike_sa_t *b, uint32_t spis[][2],
+							  bool missing)
+{
+	uint32_t current[2];
+	int i, count = countof(packet_ts_data);
+
+	assert_child_sa_not_exists(a, spis[1][0]);
+	assert_child_sa_not_exists(b, spis[1][1]);
+	/* include the initial CHILD_SA established during IKE_AUTH */
+	assert_child_sa_count(a, count + 1 - missing);
+	assert_child_sa_count(b, count + 1 - missing);
+	for (i = 0; i < count; i++)
+	{
+		if (missing && i == 1)
+		{
+			continue;
+		}
+		get_packet_spis(a, b, i, current);
+		ck_assert((spis[i][0] != current[0]) == (i == 1));
+		ck_assert((spis[i][1] != current[1]) == (i == 1));
+	}
+}
+
+/**
+ * Rekey only the second narrowed CHILD_SA, initiated by either peer.
+ */
+START_TEST(test_packet_ts_multiple_rekey)
+{
+	ike_sa_t *a, *b, *sa_i, *sa_r;
+	child_cfg_t *all;
+	uint32_t reqid, spis[countof(packet_ts_data)][2];
+	int i, count = countof(packet_ts_data);
+
+	exchange_test_helper->establish_sa(exchange_test_helper, &a, &b, NULL);
+	all = create_packet_ts_cfgs(b);
+	reqid = establish_packet_sas(a, b, all, 0);
+	for (i = 0; i < count; i++)
+	{
+		get_packet_spis(a, b, i, spis[i]);
+	}
+
+	sa_i = _i ? b : a;
+	sa_r = _i ? a : b;
+	call_ikesa(sa_i, rekey_child_sa, PROTO_ESP, spis[1][_i]);
+	assert_notify(IN, REKEY_SA);
+	exchange_test_helper->process_message(exchange_test_helper, sa_r, NULL);
+	exchange_test_helper->process_message(exchange_test_helper, sa_i, NULL);
+
+	process_packet_delete(sa_i, sa_r);
+
+	/* simulate the scheduled removal of the old inbound SAs */
+	assert_child_sa_state(a, spis[1][0], CHILD_DELETED, CHILD_OUTBOUND_NONE);
+	assert_child_sa_state(b, spis[1][1], CHILD_DELETED, CHILD_OUTBOUND_NONE);
+	call_ikesa(a, delete_child_sa, PROTO_ESP, spis[1][0], FALSE);
+	call_ikesa(b, delete_child_sa, PROTO_ESP, spis[1][1], FALSE);
+	assert_packet_sas(a, b, spis, FALSE);
+	acquire_packet_sa(a, b, all, reqid, count + 1, 1, FALSE);
+	assert_sa_idle(a);
+	assert_sa_idle(b);
+
+	charon->kernel->release_reqid(charon->kernel, reqid);
+	all->destroy(all);
+	call_ikesa(a, destroy);
+	call_ikesa(b, destroy);
+}
+END_TEST
+
+/**
+ * Delete the second narrowed CHILD_SA from either end, then trigger a new
+ * acquire for that subnet using the original trap policy's reqid.
+ */
+START_TEST(test_packet_ts_multiple_delete_recreate)
+{
+	ike_sa_t *a, *b, *sa_i, *sa_r;
+	child_cfg_t *all;
+	uint32_t reqid, spis[countof(packet_ts_data)][2];
+	int i, count = countof(packet_ts_data);
+
+	exchange_test_helper->establish_sa(exchange_test_helper, &a, &b, NULL);
+	all = create_packet_ts_cfgs(b);
+	reqid = establish_packet_sas(a, b, all, 0);
+	for (i = 0; i < count; i++)
+	{
+		get_packet_spis(a, b, i, spis[i]);
+	}
+
+	sa_i = _i ? b : a;
+	sa_r = _i ? a : b;
+	call_ikesa(sa_i, delete_child_sa, PROTO_ESP, spis[1][_i], FALSE);
+	process_packet_delete(sa_i, sa_r);
+	assert_packet_sas(a, b, spis, TRUE);
+
+	/* only the missing subnet requires a new exchange */
+	acquire_packet_sa(a, b, all, reqid, count + 1, 0, FALSE);
+	acquire_packet_sa(a, b, all, reqid, count + 2, 1, TRUE);
+	acquire_packet_sa(a, b, all, reqid, count + 3, 1, FALSE);
+	assert_packet_sas(a, b, spis, FALSE);
+	assert_sa_idle(a);
+	assert_sa_idle(b);
+
+	charon->kernel->release_reqid(charon->kernel, reqid);
+	all->destroy(all);
+	call_ikesa(a, destroy);
+	call_ikesa(b, destroy);
+}
+END_TEST
+
+/**
  * One of the peers tries to create a new CHILD_SA while the other concurrently
  * started to rekey the IKE_SA. TEMPORARY_FAILURE should be returned on both
  * sides and the peers should prepare to retry.
@@ -363,6 +800,14 @@ Suite *child_create_suite_create()
 
 	tc = tcase_create("initiate duplicate");
 	tcase_add_test(tc, test_duplicate);
+	suite_add_tcase(s, tc);
+
+	tc = tcase_create("packet selectors");
+	tcase_add_loop_test(tc, test_packet_ts, 0, 2 * countof(packet_ts_data));
+	tcase_add_loop_test(tc, test_packet_ts_multiple, 0,
+						countof(packet_ts_data));
+	tcase_add_loop_test(tc, test_packet_ts_multiple_rekey, 0, 2);
+	tcase_add_loop_test(tc, test_packet_ts_multiple_delete_recreate, 0, 2);
 	suite_add_tcase(s, tc);
 
 	tc = tcase_create("collisions ike rekey");
